@@ -62,6 +62,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const availableFiddles = [
         "damascus.js",
         "hex_grid.js",
+        "lunar_surface.js",
         "minecraft_world.js",
         "mountain_slopes.js",
         "ridges.js",
@@ -105,23 +106,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Populate examples when DOM is loaded
   populateExamples();
-});
-// Set up world size input validation and warning
-document.getElementById("worldSizeInput")?.addEventListener("input", (event) => {
-  const input = event.target;
-  const value = parseInt(input.value);
-
-  if (value > 2048) {
-    input.classList.remove("border-gray-700");
-    input.classList.remove("focus:border-cyan-700");
-    input.classList.add("border-yellow-700");
-    input.classList.add("focus:border-yellow-700");
-  } else {
-    input.classList.remove("border-yellow-700");
-    input.classList.remove("focus:border-yellow-700");
-    input.classList.add("border-gray-700");
-    input.classList.add("focus:border-cyan-700");
-  }
 });
 
 // Set up the copy molang button

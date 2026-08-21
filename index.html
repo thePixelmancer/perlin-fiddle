@@ -100,18 +100,9 @@
             <!-- p5 canvas will be inserted here -->
           </div>
         </div>
-        <div id="controls" class="grid grid-cols-4 gap-3 h-24 bg-gray-800 rounded-md p-4 text-xs md:text-base items-start">
+        <div id="controls" class="grid grid-cols-3 gap-3 h-24 bg-gray-800 rounded-md p-4 text-xs md:text-base items-start">
           <!-- Labels (row 1) -->
-          <label for="worldSizeInput" class="flex items-center gap-2 row-start-1 col-start-1 justify-start">
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M9 6.75V15m6-6v8.25m.503 3.498 4.875-2.437c.381-.19.622-.58.622-1.006V4.82c0-.836-.88-1.38-1.628-1.006l-3.869 1.934c-.317.159-.69.159-1.006 0L9.503 3.252a1.125 1.125 0 0 0-1.006 0L3.622 5.689C3.24 5.88 3 6.27 3 6.695V19.18c0 .836.88 1.38 1.628 1.006l3.869-1.934c.317-.159.69-.159 1.006 0l4.994 2.497c.317.158.69.158 1.006 0Z" />
-            </svg>
-            World Size:
-          </label>
-          <label for="gridSizeInput" class="flex items-center gap-2 row-start-1 col-start-2 justify-start">
+          <label for="gridSizeInput" class="flex items-center gap-2 row-start-1 col-start-1 justify-start">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4">
               <path
                 stroke-linecap="round"
@@ -120,7 +111,7 @@
             </svg>
             Grid Size:
           </label>
-          <label for="gridColorInput" class="flex items-center gap-2 row-start-1 col-start-3 justify-start">
+          <label for="gridColorInput" class="flex items-center gap-2 row-start-1 col-start-2 justify-start">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
               <path
                 stroke-linecap="round"
@@ -129,7 +120,7 @@
             </svg>
             Grid Color:
           </label>
-          <label for="worldSeedInput" class="flex items-center gap-2 row-start-1 col-start-4 justify-start">
+          <label for="worldSeedInput" class="flex items-center gap-2 row-start-1 col-start-3 justify-start">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
               <path
                 stroke-linecap="round"
@@ -142,29 +133,22 @@
           <!-- Inputs (row 2) -->
           <input
             type="number"
-            id="worldSizeInput"
-            min="1"
-            max="2048"
-            value="512"
-            class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors row-start-2 col-start-1 w-full" />
-          <input
-            type="number"
             id="gridSizeInput"
             min="1"
             max="512"
             value="16"
-            class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors row-start-2 col-start-2 w-full" />
+            class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors row-start-2 col-start-1 w-full" />
           <input
             type="color"
             id="gridColorInput"
             value="#ffffff"
-            class="bg-gray-900 h-8 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors row-start-2 col-start-3 w-full" />
+            class="bg-gray-900 h-8 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors row-start-2 col-start-2 w-full" />
           <input
             type="number"
             id="worldSeedInput"
             value="0"
             step="1"
-            class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors row-start-2 col-start-4 w-full" />
+            class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors row-start-2 col-start-3 w-full" />
         </div>
       </div>
       <div id="right-panel" class="flex flex-col bg-gray-800 flex-1 rounded-md">
@@ -281,7 +265,5 @@
       }
     </script>
     <script type="module" src="./script/main.js"></script>
-    <!-- Hidden sandbox iframe for secure code execution -->
-    <iframe id="sandbox-iframe" sandbox="allow-scripts allow-same-origin" style="display: none" src="sandbox.html"> </iframe>
   </body>
 </html>

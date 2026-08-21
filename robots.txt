@@ -1,6 +1,5 @@
 User-agent: *
 Allow: /
-Disallow: /sandbox.html
 Disallow: /node_modules/
 
 Sitemap: https://thepixelmancer.github.io/perlin-fiddle/sitemap.xml
