@@ -61,13 +61,14 @@ document.addEventListener("DOMContentLoaded", () => {
       // This avoids relying on directory listings which don't work on GitHub Pages
       const availableFiddles = [
         "damascus.js",
-        "dungeon.js", 
         "hex_grid.js",
+        "minecraft_world.js",
         "mountain_slopes.js",
         "ridges.js",
         "scattered_islands.js",
         "shaded_mountain.js",
-        "terrain.js"
+        "terrain.js",
+        "voronoi.js"
       ];
 
       // Clear existing options except the first one

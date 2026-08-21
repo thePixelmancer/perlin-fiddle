@@ -1,0 +1,42 @@
+// Grid-based Voronoi: each blob/cell has one flat color.
+
+v.cell_size = 120;
+
+v.grid_x = math.floor(v.originx / v.cell_size);
+v.grid_z = math.floor(v.originz / v.cell_size);
+
+v.min_dist = 999999;
+v.closest_x = 0;
+v.closest_z = 0;
+
+// Find nearest seed from base Voronoi neighborhood.
+for (v.oz = -1; v.oz <= 1; v.oz++) {
+  for (v.ox = -1; v.ox <= 1; v.ox++) {
+    v.cx = v.grid_x + v.ox;
+    v.cz = v.grid_z + v.oz;
+
+    // One deterministic feature point per grid cell.
+    v.jx = (q.noise(v.cx * 12.9898 + 17.13, v.cz * 78.233 + 31.7) * 0.5 + 0.5) * v.cell_size;
+    v.jz = (q.noise(v.cx * 93.9898 + 45.13, v.cz * 67.345 + 11.9) * 0.5 + 0.5) * v.cell_size;
+
+    v.px = v.cx * v.cell_size + v.jx;
+    v.pz = v.cz * v.cell_size + v.jz;
+
+    v.dx = v.originx - v.px;
+    v.dz = v.originz - v.pz;
+    v.dist = math.sqrt(v.dx * v.dx + v.dz * v.dz);
+
+    if (v.dist < v.min_dist) {
+      v.min_dist = v.dist;
+      v.closest_x = v.cx;
+      v.closest_z = v.cz;
+    }
+  }
+}
+
+// Per-cell color directly from noise sampled by nearest cell id.
+v.r = q.noise(v.closest_x * 17.13 + 9.2, v.closest_z * 31.7 + 4.8) * 0.5 + 0.5;
+v.g = q.noise(v.closest_x * 23.91 + 1.3, v.closest_z * 11.4 + 8.7) * 0.5 + 0.5;
+v.b = q.noise(v.closest_x * 7.57 + 6.6, v.closest_z * 19.2 + 2.1) * 0.5 + 0.5;
+
+return { r: v.r, g: v.g, b: v.b };

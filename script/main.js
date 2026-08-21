@@ -372,10 +372,12 @@ new p5((sketch) => {
 // Set up the run button
 document.getElementById("run-button")?.addEventListener("click", () => {
   const worldSize = parseInt(document.getElementById("worldSizeInput").value) || 512;
+  const parsedSeed = parseInt(document.getElementById("worldSeedInput")?.value ?? "0", 10);
+  const worldSeed = Number.isFinite(parsedSeed) ? parsedSeed : 0;
   const codeEditorText = window.editor.getValue();
 
   if (window.editor) {
-    sendToSandbox({ userInput: codeEditorText, worldSize: worldSize });
+    sendToSandbox({ userInput: codeEditorText, worldSize: worldSize, worldSeed: worldSeed });
   }
 });
 

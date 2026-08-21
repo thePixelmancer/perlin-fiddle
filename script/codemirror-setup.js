@@ -107,16 +107,22 @@ function saveCode(code) {
 }
 
 // Share functionality
-function generateShareLink(code) {
+function generateShareLink(code, worldSeed) {
   // Compress the code using base64 encoding
   const encodedCode = btoa(encodeURIComponent(code));
   const baseUrl = window.location.origin + window.location.pathname;
-  return `${baseUrl}?code=${encodedCode}`;
+  const params = new URLSearchParams();
+  params.set("code", encodedCode);
+  params.set("seed", String(worldSeed));
+  return `${baseUrl}?${params.toString()}`;
 }
 
 function copyShareLink() {
   const currentCode = editor.getValue();
-  const shareLink = generateShareLink(currentCode);
+  const worldSeedInput = document.getElementById("worldSeedInput");
+  const parsedSeed = parseInt(worldSeedInput?.value ?? "0", 10);
+  const worldSeed = Number.isFinite(parsedSeed) ? parsedSeed : 0;
+  const shareLink = generateShareLink(currentCode, worldSeed);
   
   // Copy to clipboard
   navigator.clipboard.writeText(shareLink).then(() => {
@@ -145,19 +151,23 @@ function copyShareLink() {
   });
 }
 
-function loadCodeFromURL() {
+function loadShareStateFromURL() {
   const urlParams = new URLSearchParams(window.location.search);
   const encodedCode = urlParams.get('code');
+  const seedParam = urlParams.get('seed');
+  const parsedSeed = seedParam !== null ? parseInt(seedParam, 10) : null;
+  const worldSeed = Number.isFinite(parsedSeed) ? parsedSeed : null;
+  let code = null;
   
   if (encodedCode) {
     try {
-      const decodedCode = decodeURIComponent(atob(encodedCode));
-      return decodedCode;
+      code = decodeURIComponent(atob(encodedCode));
     } catch (e) {
       console.error('Failed to decode code from URL:', e);
     }
   }
-  return null;
+
+  return { code, worldSeed };
 }
 
 // Initialize CodeMirror with Tailwind color scheme
@@ -173,15 +183,27 @@ const editor = CodeMirror(document.getElementById("code-input"), {
   styleActiveLine: true,
   value: (() => {
     // Priority: 1. URL shared code, 2. localStorage saved code, 3. default code
-    const sharedCode = loadCodeFromURL();
-    if (sharedCode) {
+    const shareState = loadShareStateFromURL();
+    const hasSharedState = shareState.code !== null || shareState.worldSeed !== null;
+
+    if (shareState.worldSeed !== null) {
+      const worldSeedInput = document.getElementById("worldSeedInput");
+      if (worldSeedInput) {
+        worldSeedInput.value = String(shareState.worldSeed);
+      }
+    }
+
+    if (shareState.code !== null) {
       console.log('Code loaded from share link');
-      // Clean up the URL to remove the code parameter
+    }
+
+    if (hasSharedState) {
+      // Clean up the URL to remove share parameters
       const cleanUrl = window.location.origin + window.location.pathname;
       window.history.replaceState({}, document.title, cleanUrl);
-      return sharedCode;
     }
-    return getSavedCode() || defaultCode;
+
+    return shareState.code ?? getSavedCode() ?? defaultCode;
   })(),
   extraKeys: {
     "Ctrl-Space": function (cm) {

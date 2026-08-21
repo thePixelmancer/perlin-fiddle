@@ -6,7 +6,7 @@
   "scripts": {
     "start": "npx http-server -c-1 -o",
     "dev": "npx live-server --open=index.html",
-    "tailwind:watch": "npx @tailwindcss/cli -i ./src/styles.css -o ./dist/styles.css --watch"
+    "watch": "npx @tailwindcss/cli -i ./src/styles.css -o ./dist/styles.css --watch"
   },
   "keywords": [
     "p5js",

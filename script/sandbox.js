@@ -1,4 +1,4 @@
-import p5 from "p5";
+// noisejs is loaded globally by sandbox.html
 
 // NOTE: We write pixels directly into a typed `Uint8ClampedArray`
 // to avoid creating many intermediate objects and to enable
@@ -81,9 +81,17 @@ function createMathLibrary() {
 }
 
 // Query library
-function createQueryLibrary(p5Instance) {
+function createQueryLibrary(worldSeed = 0) {
+  const normalizedSeed = Number.isFinite(worldSeed) ? worldSeed : 0;
+
+  if (!globalThis.noise) {
+    throw new Error("noisejs library is not loaded");
+  }
+
+  globalThis.noise.seed(normalizedSeed);
+
   return {
-    noise: (x, y) => p5Instance.noise(x, y) * 2 - 1,
+    noise: (x, y) => globalThis.noise.simplex2(x, y),
   };
 }
 
@@ -123,21 +131,11 @@ window.addEventListener("message", (event) => {
   const restoreEnvironment = createSecureEnvironment();
 
   try {
-    const { userInput, worldSize } = event.data;
-
-    // Initialize p5 instance
-    const p5Instance = new p5(function (p) {
-      p.setup = function () {
-        p.noCanvas();
-      };
-    });
-
-    // Set noise seed immediately after p5 instance creation
-    p5Instance.noiseSeed(12345);
+    const { userInput, worldSize, worldSeed = 0 } = event.data;
 
     // Create libraries
     const math = Object.freeze(createMathLibrary());
-    const query = Object.freeze(createQueryLibrary(p5Instance));
+    const query = Object.freeze(createQueryLibrary(worldSeed));
     const userFunction = createUserFunction(userInput);
 
     // Generate pixels into a typed array (RGBA per pixel)

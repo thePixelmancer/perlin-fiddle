@@ -100,7 +100,7 @@
             <!-- p5 canvas will be inserted here -->
           </div>
         </div>
-        <div id="controls" class="grid grid-cols-3 gap-3 h-24 bg-gray-800 rounded-md p-4 text-xs md:text-base items-start">
+        <div id="controls" class="grid grid-cols-4 gap-3 h-24 bg-gray-800 rounded-md p-4 text-xs md:text-base items-start">
           <!-- Labels (row 1) -->
           <label for="worldSizeInput" class="flex items-center gap-2 row-start-1 col-start-1 justify-start">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
@@ -129,6 +129,15 @@
             </svg>
             Grid Color:
           </label>
+          <label for="worldSeedInput" class="flex items-center gap-2 row-start-1 col-start-4 justify-start">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="M12 18v.008h.008V18H12Zm0-3v.008h.008V15H12Zm0-3v.008h.008V12H12Zm0-3v.008h.008V9H12Zm0-3v.008h.008V6H12Zm-6 12v.008h.008V18H6Zm0-3v.008h.008V15H6Zm0-3v.008h.008V12H6Zm0-3v.008h.008V9H6Zm0-3v.008h.008V6H6Zm12 12v.008h.008V18H18Zm0-3v.008h.008V15H18Zm0-3v.008h.008V12H18Zm0-3v.008h.008V9H18Zm0-3v.008h.008V6H18Z" />
+            </svg>
+            World Seed:
+          </label>
 
           <!-- Inputs (row 2) -->
           <input
@@ -150,6 +159,12 @@
             id="gridColorInput"
             value="#ffffff"
             class="bg-gray-900 h-8 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors row-start-2 col-start-3 w-full" />
+          <input
+            type="number"
+            id="worldSeedInput"
+            value="0"
+            step="1"
+            class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors row-start-2 col-start-4 w-full" />
         </div>
       </div>
       <div id="right-panel" class="flex flex-col bg-gray-800 flex-1 rounded-md">
