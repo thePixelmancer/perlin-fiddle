@@ -1,3 +1,6 @@
+// Ridged mountain range: sharpened, inverted noise forms razor-edged ridges
+// whose value sets the height of each column.
+
 v.scale = 0.008;
 
 // Create ridged noise using multiple octaves and sharper exponents
@@ -16,6 +19,14 @@ v.value = (v.n1 + v.n2 + v.n3 + v.n4) / (1 + 0.5 + 0.25 + 0.125);
 
 // Optional: emphasize only the highest ridges
 v.value = math.pow(v.value, 1.5); // exaggerate tall features
+
+v.height = math.floor(40 + v.value * 140);
+v.depth = v.height - v.originy;
+
+if (v.depth < 0) return null;
+
+// Surface color by height band; everything below is plain stone.
+if (v.depth > 2) return { r: 0.42, g: 0.4, b: 0.4 };
 
 return v.value > 0.85
   ? { r: 0.85, g: 0.85, b: 0.85 } // snowy peaks

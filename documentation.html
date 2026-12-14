@@ -14,44 +14,56 @@
       <section class="mb-8">
         <h2 class="text-xl font-semibold text-cyan-300 mb-3">Welcome to Perlin Fiddle</h2>
         <p class="mb-4">
-          A real-time visual editor for procedural generation. Write code to generate pixel-based visualizations using Perlin noise, mathematics, and
-          custom algorithms. You can write either standard JavaScript or Molang-style expressions to create terrain, patterns, and more.
+          A real-time visual editor for procedural generation. Write code that decides what every block in a 3D voxel world is, using Perlin noise,
+          mathematics, and custom algorithms, and see the terrain as a Minecraft-style world. You can write either standard JavaScript or
+          Molang-style expressions to create terrain, caves, biomes, and more.
         </p>
       </section>
 
       <section class="mb-8">
         <h2 class="text-xl font-semibold text-cyan-300 mb-3">Getting Started</h2>
         <ol class="list-decimal pl-5 space-y-2 mb-4">
-          <li>Write your code in the editor on the left</li>
+          <li>Write your code in the editor on the right</li>
           <li>
             Click <span class="text-cyan-400 font-semibold">Run</span> or press
             <span class="bg-gray-600 px-1.5 py-0.5 rounded text-sm">Shift+Enter</span>
             to execute
           </li>
-          <li>Your output will render as a square image on the canvas</li>
-          <li>Adjust <span class="text-cyan-400">World Size</span> to change resolution (and generation speed)</li>
-          <li>Use <span class="text-cyan-400">Grid Size</span> and <span class="text-cyan-400">Grid Color</span> for visualization overlays</li>
+          <li>The world is generated in 16x16 block chunks around the camera, nearest chunks first</li>
+          <li>
+            <span class="text-cyan-400">Min Y</span> / <span class="text-cyan-400">Max Y</span> set the vertical range that is generated (default
+            -64 to 319). A smaller range generates faster
+          </li>
+          <li><span class="text-cyan-400">Render Distance</span> is how many chunks are generated around the camera target</li>
+          <li><span class="text-cyan-400">Grid Size</span> (0 turns it off), <span class="text-cyan-400">Grid Y</span> and <span class="text-cyan-400">Grid Color</span> control the reference grid</li>
         </ol>
       </section>
 
       <section class="mb-8">
-        <h2 class="text-xl font-semibold text-cyan-300 mb-3">Your Code: Per-Pixel Function</h2>
+        <h2 class="text-xl font-semibold text-cyan-300 mb-3">Your Code: Per-Block Function</h2>
         <p class="mb-4">
-          Your code runs once for every pixel in the output. The system calls your function with coordinates for each pixel, and you return a color.
+          Your code runs once for every block in the world. The system calls your function with the block's coordinates, and you return the block's
+          color, or nothing if the block is air.
         </p>
         <div class="bg-gray-700 rounded p-4 mb-4">
           <p class="text-sm text-gray-300 mb-2"><strong>Parameters available:</strong></p>
           <ul class="text-sm text-gray-300 space-y-1">
-            <li><code class="text-amber-300">x, y</code> - Current pixel's world coordinates (continuous, not bounded to a fixed size)</li>
-            <li><code class="text-amber-300">v.originx, v.originz</code> - Alias for x and y coordinates</li>
-            <li><code class="text-amber-300">v.worldx, v.worldz</code> - Another alias for coordinates</li>
+            <li><code class="text-amber-300">v.originx, v.originy, v.originz</code> - The block's position. Y is up, like in Minecraft</li>
+            <li><code class="text-amber-300">v.worldx, v.worldy, v.worldz</code> - Aliases for the same coordinates</li>
+            <li><code class="text-amber-300">q.noise(x, z)</code> - 2D noise, see below</li>
+            <li><code class="text-amber-300">q.seed</code> - The world seed from the controls</li>
           </ul>
         </div>
       </section>
 
       <section class="mb-8">
-        <h2 class="text-xl font-semibold text-cyan-300 mb-3">Returning Colors</h2>
-        <p class="mb-4">Your function must return a color value. Two formats are supported:</p>
+        <h2 class="text-xl font-semibold text-cyan-300 mb-3">Returning Blocks</h2>
+        <p class="mb-4">Your function decides what each block is by what it returns:</p>
+        <div class="bg-gray-700 rounded p-4 mb-4">
+          <p class="text-sm text-gray-300 mb-2"><strong>Air (empty block):</strong></p>
+          <code class="block text-amber-300 mb-2">return null; // also: no return at all, undefined, or false</code>
+          <p class="text-xs text-gray-400">Only the faces of solid blocks that touch air are drawn</p>
+        </div>
         <div class="bg-gray-700 rounded p-4 mb-4">
           <p class="text-sm text-gray-300 mb-2"><strong>RGB Object (recommended):</strong></p>
           <code class="block text-amber-300 mb-2">return { r: 0.5, g: 0.3, b: 0.8 };</code>
@@ -60,7 +72,7 @@
         <div class="bg-gray-700 rounded p-4">
           <p class="text-sm text-gray-300 mb-2"><strong>Grayscale Number:</strong></p>
           <code class="block text-amber-300 mb-2">return 0.5; // grayscale value 0.0 (black) to 1.0 (white)</code>
-          <p class="text-xs text-gray-400">Automatically converts to grayscale RGB</p>
+          <p class="text-xs text-gray-400">Automatically converts to a solid grayscale block</p>
         </div>
       </section>
 
@@ -68,7 +80,7 @@
         <h2 class="text-xl font-semibold text-cyan-300 mb-3">Variables & Objects</h2>
         <p class="mb-4">
           Create variables with <code class="text-amber-300">v.name</code> to store and reuse values. The <code class="text-amber-300">v</code> object
-          persists throughout your code.
+          persists throughout your code for the current block.
         </p>
         <div class="bg-gray-700 rounded p-4 mb-4">
           <code class="block text-amber-300 mb-2">v.scale = 0.01;</code>
@@ -129,12 +141,15 @@
       </section>
 
       <section class="mb-8">
-        <h2 class="text-xl font-semibold text-cyan-300 mb-3">Canvas Controls</h2>
+        <h2 class="text-xl font-semibold text-cyan-300 mb-3">Camera Controls</h2>
         <ul class="list-disc pl-5 space-y-2 mb-4">
-          <li><strong>Pan:</strong> Click and drag the canvas to move around</li>
-          <li><strong>Zoom:</strong> Scroll wheel to zoom in/out (clamped 0.1x to 50x)</li>
-          <li><strong>Auto-fit:</strong> New generations automatically center and fit to the canvas</li>
-          <li><strong>Grid Overlay:</strong> Customize grid size and color for reference</li>
+          <li><strong>Top:</strong> Looks straight down with north up, like a map. Drag to pan, scroll to zoom</li>
+          <li><strong>Side:</strong> Looks horizontally at the terrain. Click it again to rotate the view 90° (north, west, south, east)</li>
+          <li><strong>Free:</strong> Drag to orbit, right-drag to pan, scroll to zoom</li>
+          <li><strong>Perspective / Orthographic:</strong> Switch the projection. Orthographic keeps block sizes constant, which suits Top and Side</li>
+          <li><strong>Block inspector:</strong> Hover a block to highlight it and see its coordinates and RGB color (0-255, hex and 0-1) in the top-left corner</li>
+          <li><strong>Grid Overlay:</strong> A horizontal grid at the configurable <span class="text-cyan-400">Grid Y</span> height (default 64), following the camera target in X and Z</li>
+          <li><strong>Chunk streaming:</strong> Chunks are generated around the camera target and unloaded when you move far away</li>
         </ul>
       </section>
 
@@ -156,14 +171,16 @@
         <div class="bg-gray-700 rounded p-4">
           <code class="block text-amber-300 text-xs leading-relaxed"
             >v.scale = 0.005;<br />
-            v.elevation = q.noise(v.originx * v.scale, v.originz * v.scale) / 2 + 0.5;<br />
-            v.elevation = math.clamp(v.elevation, 0, 1);<br />
+            v.height = math.floor(64 + q.noise(v.originx * v.scale, v.originz * v.scale) * 30);<br />
+            v.depth = v.height - v.originy; // blocks below the surface<br />
             <br />
-            return v.elevation &lt; 0.4<br />
-            &nbsp;&nbsp;? { r: 0, g: 0.2, b: 0.8 } // Water<br />
-            &nbsp;&nbsp;: v.elevation &lt; 0.6<br />
-            &nbsp;&nbsp;? { r: 0.2, g: 0.8, b: 0.2 } // Grass<br />
-            &nbsp;&nbsp;: { r: 0.6, g: 0.5, b: 0.4 }; // Mountain</code
+            if (v.depth &lt; 0) {<br />
+            &nbsp;&nbsp;// Above the ground: water up to Y 62, air otherwise<br />
+            &nbsp;&nbsp;return v.originy &lt;= 62 ? { r: 0, g: 0.2, b: 0.8 } : null;<br />
+            }<br />
+            if (v.depth === 0) return { r: 0.2, g: 0.8, b: 0.2 }; // Grass<br />
+            if (v.depth &lt; 4) return { r: 0.5, g: 0.35, b: 0.22 }; // Dirt<br />
+            return { r: 0.5, g: 0.5, b: 0.52 }; // Stone</code
           >
         </div>
       </section>
@@ -171,12 +188,19 @@
       <section class="mb-8">
         <h2 class="text-xl font-semibold text-cyan-300 mb-3">Tips & Best Practices</h2>
         <ul class="list-disc pl-5 space-y-2">
-          <li>Start with <span class="text-cyan-400">World Size</span> = 256 or 512 for faster iteration, then increase for final renders</li>
+          <li>
+            Your code runs for every block in a chunk, so keep the Y range as small as you need and return early for blocks that don't need the
+            expensive part (for example, work out biome colors only for surface blocks)
+          </li>
+          <li>
+            <code class="text-amber-300">q.noise(x, z)</code> calls that use only X and Z are remembered across the blocks of a column, so a
+            heightmap-style script does not pay for the noise once per Y level
+          </li>
           <li>Use multiple noise octaves at different scales to create more interesting results (Fractional Brownian Motion)</li>
           <li>Clamp values with <code class="text-amber-300">math.clamp()</code> to prevent out-of-range colors</li>
           <li>Use <code class="text-amber-300">math.lerp()</code> to smoothly blend between two colors based on a condition</li>
           <li>Comment your code to remember what each section does</li>
-          <li>Check the browser console (F12) for error messages if generation fails</li>
+          <li>Check the status text at the bottom right of the viewport for error messages if generation fails</li>
           <li>Perlin noise is seeded, so you'll get the same output each time (reproducible)</li>
         </ul>
       </section>

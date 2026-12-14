@@ -1,3 +1,6 @@
+// Mountain slopes: the slope of the terrain (how fast the noise changes)
+// decides what covers it - grass on flats, snow on gentle highs, rock on cliffs.
+
 v.seed = 22254;
 v.perlin_freq = 0.004;
 
@@ -22,11 +25,19 @@ v.delta_z = (v.ztotal_perlin - v.total_perlin) / 2;
 // calculate overall slope strength and multiply it so its closer to 0-1 range
 v.slope = math.sqrt(v.delta_x * v.delta_x + v.delta_z * v.delta_z) * 55;
 
-v.height = v.total_perlin * 0.5 + 0.5; // normalize 0-1
-v.level = (v.height * 4) | 0; // 4 levels: 0..3
+v.noise_height = v.total_perlin * 0.5 + 0.5; // normalize 0-1
+v.level = (v.noise_height * 4) | 0; // 4 levels: 0..3
+
+v.height = math.floor(30 + v.noise_height * 150);
+v.depth = v.height - v.originy;
+
+if (v.depth < 0) return null;
+
+// Everything under the surface layer is plain rock.
+if (v.depth > 1) return { r: 0.42, g: 0.4, b: 0.4 };
 
 // Add grass if low height & low slope, else snow/gravel/rock zones
-return v.height < 0.4 && v.slope < 0.25
+return v.noise_height < 0.4 && v.slope < 0.25
   ? v.level == 0
     ? { r: 0.2, g: 0.4, b: 0.1 }
     : v.level == 1

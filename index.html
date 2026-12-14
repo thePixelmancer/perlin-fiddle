@@ -95,60 +95,95 @@
   <body class="bg-gray-900">
     <div id="main" class="flex flex-col md:flex-row md:h-screen bg-gray-900 text-gray-200 gap-3 p-3">
       <div id="left-panel" class="flex flex-col gap-3 flex-1">
-        <div id="canvas" class="relative w-full h-full min-h-[400px] rounded-md bg-gray-700">
+        <div id="canvas" class="relative w-full flex-1 min-h-[400px] rounded-md bg-gray-700 overflow-hidden">
           <div class="absolute inset-0 w-full h-full">
-            <!-- p5 canvas will be inserted here -->
+            <!-- three.js canvas will be inserted here -->
           </div>
+          <div id="hud-info" class="absolute top-2 left-2 text-xs font-mono text-white whitespace-pre pointer-events-none drop-shadow"></div>
+          <div id="hud-status" class="absolute bottom-2 right-3 text-right text-sm text-white pointer-events-none drop-shadow"></div>
         </div>
-        <div id="controls" class="grid grid-cols-3 gap-3 h-24 bg-gray-800 rounded-md p-4 text-xs md:text-base items-start">
-          <!-- Labels (row 1) -->
-          <label for="gridSizeInput" class="flex items-center gap-2 row-start-1 col-start-1 justify-start">
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4">
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M3.75 6A2.25 2.25 0 0 1 6 3.75h2.25A2.25 2.25 0 0 1 10.5 6v2.25a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6ZM3.75 15.75A2.25 2.25 0 0 1 6 13.5h2.25a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 8.25 20.25H6A2.25 2.25 0 0 1 3.75 18v-2.25ZM13.5 6a2.25 2.25 0 0 1 2.25-2.25H18A2.25 2.25 0 0 1 20.25 6v2.25A2.25 2.25 0 0 1 18 10.5h-2.25a2.25 2.25 0 0 1-2.25-2.25V6ZM13.5 15.75a2.25 2.25 0 0 1 2.25-2.25H18a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 18 20.25h-2.25A2.25 2.25 0 0 1 13.5 18v-2.25Z" />
-            </svg>
-            Grid Size:
-          </label>
-          <label for="gridColorInput" class="flex items-center gap-2 row-start-1 col-start-2 justify-start">
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M4.098 19.902a3.75 3.75 0 0 0 5.304 0l6.401-6.402M6.75 21A3.75 3.75 0 0 1 3 17.25V4.125C3 3.504 3.504 3 4.125 3h5.25c.621 0 1.125.504 1.125 1.125v4.072M6.75 21a3.75 3.75 0 0 0 3.75-3.75V8.197M6.75 21h13.125c.621 0 1.125-.504 1.125-1.125v-5.25c0-.621-.504-1.125-1.125-1.125h-4.072M10.5 8.197l2.88-2.88c.438-.439 1.15-.439 1.59 0l3.712 3.713c.44.44.44 1.152 0 1.59l-2.879 2.88M6.75 17.25h.008v.008H6.75v-.008Z" />
-            </svg>
-            Grid Color:
-          </label>
-          <label for="worldSeedInput" class="flex items-center gap-2 row-start-1 col-start-3 justify-start">
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M12 18v.008h.008V18H12Zm0-3v.008h.008V15H12Zm0-3v.008h.008V12H12Zm0-3v.008h.008V9H12Zm0-3v.008h.008V6H12Zm-6 12v.008h.008V18H6Zm0-3v.008h.008V15H6Zm0-3v.008h.008V12H6Zm0-3v.008h.008V9H6Zm0-3v.008h.008V6H6Zm12 12v.008h.008V18H18Zm0-3v.008h.008V15H18Zm0-3v.008h.008V12H18Zm0-3v.008h.008V9H18Zm0-3v.008h.008V6H18Z" />
-            </svg>
-            World Seed:
-          </label>
-
-          <!-- Inputs (row 2) -->
-          <input
-            type="number"
-            id="gridSizeInput"
-            min="1"
-            max="512"
-            value="16"
-            class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors row-start-2 col-start-1 w-full" />
-          <input
-            type="color"
-            id="gridColorInput"
-            value="#ffffff"
-            class="bg-gray-900 h-8 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors row-start-2 col-start-2 w-full" />
-          <input
-            type="number"
-            id="worldSeedInput"
-            value="0"
-            step="1"
-            class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors row-start-2 col-start-3 w-full" />
+        <div id="controls" class="flex flex-col gap-3 bg-gray-800 rounded-md p-4 text-xs md:text-sm">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-gray-400">Camera:</span>
+            <div class="inline-flex rounded-md overflow-hidden outline-1 outline-gray-700 [&>button]:px-3 [&>button]:py-1 [&>button]:bg-gray-900 [&>button:hover]:bg-gray-700 [&>button]:transition-colors">
+              <button type="button" id="view-top" data-view="top">Top</button>
+              <button type="button" id="view-side" data-view="side">Side</button>
+              <button type="button" id="view-free" data-view="free">Free</button>
+            </div>
+            <button
+              type="button"
+              id="projection-toggle"
+              class="px-3 py-1 rounded-md bg-gray-900 outline-1 outline-gray-700 hover:bg-gray-700 transition-colors">
+              Perspective
+            </button>
+            <span id="view-hint" class="text-gray-500 ml-auto"></span>
+          </div>
+          <div class="grid grid-cols-3 md:grid-cols-4 gap-3">
+            <label class="flex flex-col gap-1">
+              World Seed
+              <input
+                type="number"
+                id="worldSeedInput"
+                value="0"
+                step="1"
+                class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors w-full" />
+            </label>
+            <label class="flex flex-col gap-1">
+              Min Y
+              <input
+                type="number"
+                id="yMinInput"
+                value="-64"
+                step="16"
+                class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors w-full" />
+            </label>
+            <label class="flex flex-col gap-1">
+              Max Y
+              <input
+                type="number"
+                id="yMaxInput"
+                value="319"
+                step="16"
+                class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors w-full" />
+            </label>
+            <label class="flex flex-col gap-1">
+              Render Distance
+              <input
+                type="number"
+                id="renderDistanceInput"
+                min="1"
+                max="24"
+                value="4"
+                class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors w-full" />
+            </label>
+            <label class="flex flex-col gap-1">
+              Grid Size (0 = off)
+              <input
+                type="number"
+                id="gridSizeInput"
+                min="0"
+                max="512"
+                value="16"
+                class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors w-full" />
+            </label>
+            <label class="flex flex-col gap-1">
+              Grid Y
+              <input
+                type="number"
+                id="gridYInput"
+                value="64"
+                step="1"
+                class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors w-full" />
+            </label>
+            <label class="flex flex-col gap-1">
+              Grid Color
+              <input
+                type="color"
+                id="gridColorInput"
+                value="#ffffff"
+                class="bg-gray-900 h-[30px] border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors w-full" />
+            </label>
+          </div>
         </div>
       </div>
       <div id="right-panel" class="flex flex-col bg-gray-800 flex-1 rounded-md">
@@ -245,7 +280,8 @@
     <script type="importmap">
       {
         "imports": {
-          "p5": "https://cdn.jsdelivr.net/npm/p5@2.2.0/lib/p5.esm.min.js"
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
         }
       }
     </script>

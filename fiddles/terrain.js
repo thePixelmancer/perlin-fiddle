@@ -1,3 +1,7 @@
+// Basic 3D terrain: layered noise sets the surface height of every column,
+// rivers are carved into it, and the script fills each block by its depth.
+
+v.sea_y = 62;
 v.scale = 0.005;
 
 // Terrain base octaves
@@ -15,18 +19,26 @@ v.elevation = math.clamp(v.elevation, 0, 1);
 v.river_scale = 0.01;
 v.river_noise = q.noise(v.originx * v.river_scale, v.originz * v.river_scale);
 
-// Calculate distance to river centerline (river "valley")
-v.river_dist = math.abs(v.river_noise);  // river_noise is from -1 to 1, close to 0 means river center
+// Distance to the river centerline: close to 0 means river center
+v.river_dist = math.abs(v.river_noise);
 v.river_width = 0.02; // smaller = thinner rivers
-
 
 // Carve river into elevation by subtracting based on distance to river centerline
 v.river_effect = math.clamp((v.river_width - v.river_dist) / v.river_width, 0, 1) * 0.4; // max carve depth 0.4
 v.elevation = math.clamp(v.elevation - v.river_effect, 0, 1);
 
-// Color mapping with rivers in blue when carved low
-return v.elevation < 0.35
-  ? { r: 0, g: 0.2 + v.elevation * 0.5, b: 0.8 }
+// Elevation 0.35 (the old shoreline) sits at sea level; the rest spreads around it.
+v.height = math.floor(v.sea_y + (v.elevation - 0.35) * 120);
+v.depth = v.height - v.originy; // blocks below the surface
+
+// Above the ground: water up to sea level, air otherwise.
+if (v.depth < 0) {
+  return v.originy <= v.sea_y ? { r: 0, g: 0.3, b: 0.8 } : null;
+}
+
+// Beach, grass, rock and snow bands by elevation.
+v.surface_color = v.elevation < 0.35
+  ? { r: 0.8, g: 0.75, b: 0.5 }
   : v.elevation < 0.55
   ? {
       r: 0.9 - (v.elevation - 0.35) * 2.5 * 0.3,
@@ -44,3 +56,11 @@ return v.elevation < 0.35
       g: 0.8 + (v.elevation - 0.75) * 4,
       b: 0.8 + (v.elevation - 0.75) * 4,
     };
+
+if (v.depth === 0) return v.surface_color;
+
+// A few blocks of darker subsurface, then stone.
+if (v.depth < 4) {
+  return { r: v.surface_color.r * 0.65, g: v.surface_color.g * 0.65, b: v.surface_color.b * 0.65 };
+}
+return { r: 0.45, g: 0.45, b: 0.47 };

@@ -1,3 +1,6 @@
+// Shaded mountain: the slope of the terrain is lit from a fixed direction, so
+// the surface blocks are shaded and the mountain reads as 3D at a glance.
+
 v.seed = 22254;
 v.perlin_freq = 0.003;
 
@@ -5,6 +8,23 @@ v.perlin_freq = 0.003;
 v.perlin_1 = q.noise(v.originx * v.perlin_freq + v.seed, v.originz * v.perlin_freq);
 v.perlin_2 = q.noise(v.originx * v.perlin_freq * 2 + v.seed, v.originz * v.perlin_freq * 2) * 0.5;
 v.total_perlin = (v.perlin_1 + v.perlin_2) / 1.5;
+
+// Normalize height to [0..1]
+v.noise_height = v.total_perlin * 0.5 + 0.5;
+
+// Sea level (as a 0-1 noise height), mapped to world height 62.
+v.sea_level = 0.35;
+v.sea_y = 62;
+v.height = math.floor(v.sea_y + (v.noise_height - v.sea_level) * 160);
+v.depth = v.height - v.originy;
+
+// Above the ground: water up to sea level, air otherwise.
+if (v.depth < 0) {
+  return v.originy <= v.sea_y ? { r: 0.0, g: 0.3, b: 0.6 } : null;
+}
+
+// Everything under the surface layer is plain rock.
+if (v.depth > 0) return { r: 0.35, g: 0.35, b: 0.37 };
 
 // Neighbor noise for gradient calculation (offset by 2 units)
 v.xperlin_1 = q.noise((v.originx + 2) * v.perlin_freq + v.seed, v.originz * v.perlin_freq);
@@ -30,29 +50,16 @@ v.dot = (-v.delta_x * -1 + -v.delta_z * -1 + 1 * 1) / (v.slope * math.sqrt(3));
 v.shade = math.max(0, math.min(1, v.dot));
 v.shade = math.hermite_blend(v.shade);
 
-// Normalize height to [0..1]
-v.height = v.total_perlin * 0.5 + 0.5;
+v.is_snow = v.noise_height >= 0.63 || v.slope < 1.001;
 
-// Sea level and snow flags
-v.seaLevel = 0.35;
-v.isSnow = v.height >= 0.63 || v.slope < 1.001;
+// Surface color by zone, darkened by the lighting.
+v.color = v.is_snow
+  ? { r: 1.0, g: 1.0, b: 1.0 } // snow white
+  : v.noise_height < 0.5
+  ? { r: 0.2, g: 0.5, b: 0.2 } // green grass
+  : v.noise_height < 0.7
+  ? { r: 0.5, g: 0.5, b: 0.5 } // gray rocks
+  : { r: 0.2, g: 0.2, b: 0.2 }; // dark rocks/cliffs
 
-// Define simple discrete colors for levels (no interpolation)
-v.color = 
-  v.height < v.seaLevel
-    ? { r: 0.0, g: 0.3, b: 0.6 } // sea blue
-  : v.isSnow
-    ? { r: 1.0, g: 1.0, b: 1.0 } // snow white
-  : v.height < 0.5
-    ? { r: 0.2, g: 0.5, b: 0.2 } // green grass
-  : v.height < 0.7
-    ? { r: 0.5, g: 0.5, b: 0.5 } // gray rocks
-  : { r: 0.2, g: 0.2, b: 0.2 };  // dark rocks/cliffs
-
-// Apply shading but leave sea and snow bright
-v.color.r *= v.height < v.seaLevel ? math.random(1,1.1) : v.shade / v.height * 0.7;
-v.color.g *= v.height < v.seaLevel ?  math.random(1,1.1) : v.shade / v.height * 0.7;
-v.color.b *= v.height < v.seaLevel ?  math.random(1,1.1) : v.shade / v.height * 0.7;
-
-
-return v.color;
+v.light = math.clamp((v.shade / v.noise_height) * 0.7, 0, 1.2);
+return { r: v.color.r * v.light, g: v.color.g * v.light, b: v.color.b * v.light };

@@ -1,4 +1,5 @@
-// Grid-based Voronoi: each blob/cell has one flat color.
+// Grid-based Voronoi: each blob/cell is a flat-topped plateau with its own
+// height and color.
 
 v.cell_size = 120;
 
@@ -34,9 +35,10 @@ for (v.oz = -1; v.oz <= 1; v.oz++) {
   }
 }
 
-// Per-cell color directly from noise sampled by nearest cell id.
+// Per-cell color and height directly from noise sampled by nearest cell id.
 v.r = q.noise(v.closest_x * 17.13 + 9.2, v.closest_z * 31.7 + 4.8) * 0.5 + 0.5;
 v.g = q.noise(v.closest_x * 23.91 + 1.3, v.closest_z * 11.4 + 8.7) * 0.5 + 0.5;
 v.b = q.noise(v.closest_x * 7.57 + 6.6, v.closest_z * 19.2 + 2.1) * 0.5 + 0.5;
+v.cell_height = math.floor(30 + (q.noise(v.closest_x * 5.3 + 2.4, v.closest_z * 9.1 + 7.7) * 0.5 + 0.5) * 60);
 
-return { r: v.r, g: v.g, b: v.b };
+return v.originy <= v.cell_height ? { r: v.r, g: v.g, b: v.b } : null;

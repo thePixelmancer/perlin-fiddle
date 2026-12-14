@@ -1,6 +1,7 @@
 // Scattered islands: a jittered Voronoi grid picks where islands sit, and
-// Perlin noise shapes each island's coastline and terrain.
+// Perlin noise shapes each island's coastline and terrain height.
 
+v.sea_y = 62;
 v.cell_size = 300; // average spacing between island seed points
 v.max_radius = 150; // largest an island can be
 v.existence_threshold = 0.45; // higher = fewer, sparser islands
@@ -42,47 +43,52 @@ for (v.oz = -1; v.oz <= 1; v.oz++) {
   }
 }
 
-v.ocean_color = { r: 0, g: 0.2, b: 0.55 };
+// Elevation stays 0 (open ocean) wherever no island claims this column.
+v.elevation = 0;
 
-// No island claims this pixel - open ocean.
-if (v.island_exists < 1) {
-  return v.ocean_color;
+if (v.island_exists >= 1) {
+  // Voronoi distance gives the base island shape (round, falls off to 0 at the edge).
+  v.shape_falloff = 1 - math.clamp(v.min_dist / v.island_radius, 0, 1);
+  v.shape_falloff = math.pow(v.shape_falloff, 1.4); // sharpen the coastline
+
+  // Perlin noise breaks up the perfect circle into a natural coastline/terrain.
+  v.scale = 0.015;
+  v.terrain_1 = q.noise(v.originx * v.scale, v.originz * v.scale) / 2 + 0.5;
+  v.terrain_2 = (q.noise(v.originx * v.scale * 3, v.originz * v.scale * 3) / 2 + 0.5) * 0.5;
+  v.terrain_noise = (v.terrain_1 + v.terrain_2) / 1.5;
+
+  // Combine: Voronoi decides where land can be, Perlin decides its elevation.
+  v.elevation = math.clamp(v.shape_falloff * (0.5 + v.terrain_noise * 0.7), 0, 1);
 }
 
-// Voronoi distance gives the base island shape (round, falls off to 0 at the edge).
-v.shape_falloff = 1 - math.clamp(v.min_dist / v.island_radius, 0, 1);
-v.shape_falloff = math.pow(v.shape_falloff, 1.4); // sharpen the coastline
+// Elevation 0.3 is the shoreline: below it is seabed, above it rises into land.
+v.height = v.elevation < 0.3
+  ? math.floor(v.sea_y - 12 + v.elevation * 40)
+  : math.floor(v.sea_y + (v.elevation - 0.3) * 90);
+v.depth = v.height - v.originy;
 
-// Perlin noise breaks up the perfect circle into a natural coastline/terrain.
-v.scale = 0.015;
-v.terrain_1 = q.noise(v.originx * v.scale, v.originz * v.scale) / 2 + 0.5;
-v.terrain_2 = (q.noise(v.originx * v.scale * 3, v.originz * v.scale * 3) / 2 + 0.5) * 0.5;
-v.terrain_noise = (v.terrain_1 + v.terrain_2) / 1.5;
-
-// Combine: Voronoi decides where land can be, Perlin decides its elevation.
-v.elevation = math.clamp(v.shape_falloff * (0.5 + v.terrain_noise * 0.7), 0, 1);
-
-if (v.elevation < 0.3) {
-  return v.ocean_color;
+// Above the ground: water up to sea level, air otherwise.
+if (v.depth < 0) {
+  return v.originy <= v.sea_y ? { r: 0, g: 0.2, b: 0.55 } : null;
 }
 
-// Sandy beach along the shoreline
 if (v.elevation < 0.38) {
-  return { r: 0.85, g: 0.78, b: 0.55 };
-}
-
-// Grass/forest for most of the island
-if (v.elevation < 0.75) {
-  return {
+  v.surface_color = { r: 0.85, g: 0.78, b: 0.55 }; // sand (also the seabed)
+} else if (v.elevation < 0.75) {
+  // Grass/forest for most of the island
+  v.surface_color = {
     r: 0.2 + (v.elevation - 0.38) * 0.25,
     g: 0.55 + (v.elevation - 0.38) * 0.2,
     b: 0.2,
   };
+} else {
+  // Rocky peaks for the tallest islands
+  v.peak = 0.5 + (v.elevation - 0.75) * 2;
+  v.surface_color = { r: v.peak, g: v.peak, b: v.peak };
 }
 
-// Rocky peaks for the tallest islands
-return {
-  r: 0.5 + (v.elevation - 0.75) * 2,
-  g: 0.5 + (v.elevation - 0.75) * 2,
-  b: 0.5 + (v.elevation - 0.75) * 2,
-};
+if (v.depth === 0) return v.surface_color;
+if (v.depth < 3) {
+  return { r: v.surface_color.r * 0.65, g: v.surface_color.g * 0.65, b: v.surface_color.b * 0.65 };
+}
+return { r: 0.45, g: 0.45, b: 0.47 };

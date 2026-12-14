@@ -1,10 +1,10 @@
-// Distributes tile generation across several dedicated Worker threads so
-// panning/zooming never blocks on a single busy worker or the UI thread.
-const DEFAULT_POOL_SIZE = Math.max(1, Math.min(4, navigator.hardwareConcurrency || 2));
+// Distributes chunk generation across several dedicated Worker threads so
+// panning/orbiting never blocks on a single busy worker or the UI thread.
+const DEFAULT_POOL_SIZE = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
 
-export default class TileWorkerPool {
+export default class ChunkWorkerPool {
   constructor(workerUrl, size = DEFAULT_POOL_SIZE) {
-    this.onTile = null;
+    this.onChunk = null;
     this.onError = null;
     this.nextWorker = 0;
     this.workers = Array.from({ length: size }, () => {
@@ -14,13 +14,17 @@ export default class TileWorkerPool {
     });
   }
 
+  get size() {
+    return this.workers.length;
+  }
+
   _handleMessage(data) {
-    if (data.type === "tile") this.onTile?.(data);
+    if (data.type === "chunk") this.onChunk?.(data);
     else if (data.type === "error") this.onError?.(data);
   }
 
-  // Round-robin dispatch spreads consecutive tile requests across workers/cores
-  requestTile(params) {
+  // Round-robin dispatch spreads consecutive chunk requests across workers/cores
+  requestChunk(params) {
     const worker = this.workers[this.nextWorker];
     this.nextWorker = (this.nextWorker + 1) % this.workers.length;
     worker.postMessage(params);

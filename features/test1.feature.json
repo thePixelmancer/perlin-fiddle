@@ -1,0 +1,26 @@
+{
+  "format_version": "1.26.30",
+  "minecraft:scatter_feature": {
+    "description": {
+      "identifier": "perlin-fiddle:test1"
+    },
+    "places_feature": "perlin-fiddle:test1_feature",
+    "iterations": 1,
+    "distribution": {
+      "x": {
+        "distribution": "uniform",
+        "extent": [-8, 8]
+      },
+      "y": {
+        "distribution": "uniform",
+        "extent": [-8, 8]
+      },
+      "z": {
+        "distribution": "uniform",
+        "extent": [-8, 8]
+      }
+    },
+    "scatter_chance": 100,
+    "project_input_to_floor": false
+  }
+}

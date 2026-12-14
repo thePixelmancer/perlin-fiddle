@@ -1,4 +1,6 @@
 // Advanced Minecraft-like terrain and biome placement model.
+// Climate fields and a Minecraft-style terrain shape (continentalness, erosion,
+// peaks & valleys, rivers) give each column a surface height and a biome color.
 
 v.x = v.originx;
 v.z = v.originz;
@@ -62,24 +64,31 @@ v.river_depth = v.river_mask * (0.16 + 0.14 * v.inland_curve);
 
 v.elevation = math.clamp(v.elevation - v.river_depth, 0, 1);
 
+// Turn the 0-1 elevation into world height: sea level (0.5) sits at Y 62.
+v.sea_y = 62;
+v.height = math.floor(v.sea_y + (v.elevation - v.sea_level) * 180);
+v.depth = v.height - v.originy; // blocks below the surface
+
+// Above the ground: water up to sea level (darker the deeper it is), air otherwise.
+if (v.depth < 0) {
+  if (v.originy > v.sea_y) return null;
+  v.water_depth = math.clamp((v.sea_y - v.height) / 40, 0, 1);
+  return { r: 0.04 - v.water_depth * 0.02, g: 0.28 - v.water_depth * 0.2, b: 0.6 - v.water_depth * 0.35 };
+}
+
+// Below the surface: stone. Biome colors are only worked out for surface blocks.
+if (v.depth > 0) {
+  return v.depth < 4 ? { r: 0.5, g: 0.4, b: 0.3 } : { r: 0.45, g: 0.45, b: 0.47 };
+}
+
 // Elevation-corrected climate.
 v.temp_eff = math.clamp(v.temp - math.max(0, v.elevation - 0.62) * 1.1, 0, 1);
 v.temp_eff = math.clamp((v.temp_eff - 0.5) * 1.45 + 0.5, 0, 1);
 v.hum_eff = math.clamp(v.humidity + (v.river_mask > 0.35 ? 0.12 : 0), 0, 1);
 
-// Biome + terrain color assignment.
-if (v.elevation < v.sea_level - 0.12) {
-  // Deep ocean
-  return { r: 0.02, g: 0.08, b: 0.26 + (v.sea_level - v.elevation) * 0.3 };
-}
-
-if (v.elevation < v.sea_level - 0.02) {
-  // Ocean shelf
-  return { r: 0.04, g: 0.18, b: 0.45 + (v.sea_level - v.elevation) * 0.35 };
-}
-
+// Biome + terrain color assignment for the surface block.
 if (v.elevation < v.sea_level + 0.015) {
-  // Beach/coast
+  // Seabed and beach/coast
   return { r: 0.76, g: 0.71, b: 0.5 };
 }
 

@@ -33,9 +33,11 @@ const customHints = [
   { text: "math.die_roll_integer(num, low, high)", displayText: "math.die_roll_integer(num, low, high) - Average of num random integer rolls" },
   { text: "math.hermite_blend(value)", displayText: "math.hermite_blend(0 to 1) - Smooth step interpolation" },
   { text: "math.ln(value)", displayText: "math.ln(value) - Natural logarithm" },
-  { text: "v.originx", displayText: "originx - Origin X position" },
-  { text: "v.originz", displayText: "originz - Origin Z position" },
-  { text: "return", displayText: "return - Value to display per pixel" },
+  { text: "v.originx", displayText: "originx - Block X position" },
+  { text: "v.originy", displayText: "originy - Block Y position (up)" },
+  { text: "v.originz", displayText: "originz - Block Z position" },
+  { text: "return null;", displayText: "return null - Air (empty block)" },
+  { text: "return", displayText: "return - { r, g, b } color for a solid block, or null for air" },
 ];
 
 CodeMirror.registerHelper("hint", "customHint", (cm) => {
@@ -67,23 +69,32 @@ CodeMirror.registerHelper("hint", "javascriptCustom", (cm, options) => {
 });
 
 // Default starting code
-const defaultCode = `// Generate a simple noise pattern
-// Try modifying this code to create different patterns!
+const defaultCode = `// Voxel terrain: this script runs once for every block in the world.
+// v.originx, v.originy and v.originz are the block's position (Y is up).
+// Return a { r, g, b } color (0-1) for a solid block, or null for air.
 
-v.noise = q.noise(v.originx * 0.01, v.originz * 0.01);
+v.sea_level = 62;
+v.height = math.floor(
+  64 + q.noise(v.originx * 0.01, v.originz * 0.01) * 24
+     + q.noise(v.originx * 0.04, v.originz * 0.04) * 4
+);
+v.depth = v.height - v.originy; // blocks below the surface
 
-// Return RGB color object
-return v.noise > 0
-  ? { 
-      r: 0.55 + 0.45 * v.noise, 
-      g: 0.55 + 0.45 * v.noise, 
-      b: 0.55 + 0.45 * v.noise 
-    }
-  : { 
-      r: 0.2, 
-      g: 0.4 + 0.6 * -v.noise, 
-      b: 1.0 + 0.0 * -v.noise 
-    };`;
+// Above the ground: water up to sea level, air otherwise.
+if (v.depth < 0) {
+  return v.originy <= v.sea_level ? { r: 0.2, g: 0.4, b: 0.85 } : null;
+}
+
+// Per-block variation makes individual voxels easy to see.
+v.shade = 0.92 + 0.08 * q.noise(v.originx * 0.9 + v.originy * 7.3, v.originz * 0.9);
+
+if (v.depth === 0) {
+  return v.height <= v.sea_level + 1
+    ? { r: 0.85 * v.shade, g: 0.8 * v.shade, b: 0.55 * v.shade } // sand
+    : { r: 0.3 * v.shade, g: 0.65 * v.shade, b: 0.25 * v.shade }; // grass
+}
+if (v.depth < 4) return { r: 0.5 * v.shade, g: 0.35 * v.shade, b: 0.22 * v.shade }; // dirt
+return { r: 0.5 * v.shade, g: 0.5 * v.shade, b: 0.52 * v.shade }; // stone`;
 
 const STORAGE_KEY = "perlin-fiddle-code";
 

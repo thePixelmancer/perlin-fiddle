@@ -1,513 +1,532 @@
-import p5 from "p5";
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { editor } from "./codemirror-setup.js";
-import TileWorkerPool from "./tile-worker-pool.js";
+import ChunkWorkerPool from "./chunk-worker-pool.js";
 import { getWorldSeed } from "./utils.js";
 
 /**
- * Infinite, lazily-generated tile map.
+ * Infinite, lazily-generated voxel world.
  *
- * World content is split into fixed TILE_SIZE chunks and generated on a
- * worker pool as they enter the viewport. Generated pixel data is cached in
- * TILE_CACHE so that panning/zooming back over an already-generated area is
- * a pure drawing operation - no regeneration - as long as that tile is still
- * in the cache. See pruneTileCache() / requestVisibleTiles() for the caching
- * and eviction contract.
+ * The world is split into CHUNK_SIZE x CHUNK_SIZE columns spanning the whole
+ * configured Y range. Chunks around the camera target are generated on a worker
+ * pool (the user script runs once per block, results come back as a ready-made
+ * mesh) and kept as three.js meshes. Chunks that drift far from the target are
+ * disposed and regenerated on demand.
  */
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
-const TILE_SIZE = 64; // World units (and source pixels) per generated tile.
+const CHUNK_SIZE = 16; // Must match CHUNK_SIZE in voxel-worker.js.
 
-// Cache budget. Tiles currently on screen are never evicted regardless of
-// budget - only off-screen, least-recently-visited tiles are dropped, and
-// only once the cache is over this size. Each cached tile is a 64x64 RGBA
-// p5.Image (~16KB raw), so 4000 tiles is roughly ~64MB - tune down if
-// running somewhere memory-constrained (e.g. mobile).
-const MAX_CACHED_TILES = 4000;
+const DEFAULT_Y_MIN = -64;
+const DEFAULT_Y_MAX = 319;
+const MAX_WORLD_HEIGHT = 1024;
+const DEFAULT_RENDER_DISTANCE = 4;
+const MAX_RENDER_DISTANCE = 24;
 
-// Cap on how many *new* generation jobs requestVisibleTiles() will queue in
-// a single frame. Without this, jumping to a low zoom level can bring tens
-// of thousands of tiles into view at once, instantly blowing past
-// MAX_CACHED_TILES and forcing pruneTileCache() to mass-evict almost
-// everything off screen the moment you zoom back in. Throttling keeps cache
-// growth gradual so eviction (if it ever happens) is a smooth LRU trickle
-// instead of a one-frame cliff.
-const MAX_NEW_REQUESTS_PER_FRAME = 48;
+// Chunks farther than render distance + this margin (in chunks) from the camera
+// target are disposed. The margin stops chunks flickering in and out at the edge.
+const EVICTION_MARGIN = 2;
+const MAX_GRID_LINES_PER_AXIS = 300;
 
-const ZOOM_MIN = 0.1;
-const ZOOM_MAX = 50;
-const ZOOM_WHEEL_SPEED = 0.4;
-const FIT_PADDING = 40;
-const FIT_MAX_ZOOM = 30;
+const BACKGROUND_COLOR = 0x1f2737; // Tailwind bg-gray-800
+const FOV = 50;
+const INITIAL_TARGET = new THREE.Vector3(8, 64, 8);
+const INITIAL_DISTANCE = 150;
+
+const VIEW_DIRECTIONS = {
+  top: new THREE.Vector3(0, 1, 0), // Looking straight down, +X to the right and north (-Z) up.
+  side: [new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0)],
+  free: new THREE.Vector3(0.55, 0.6, 0.75),
+};
+const SIDE_FACING_NAMES = ["north", "west", "south", "east"]; // Direction the camera looks towards.
+
+const VIEW_HINTS = {
+  top: "Drag: pan · Wheel: zoom",
+  side: "Drag: pan · Wheel: zoom · Click Side again to rotate 90°",
+  free: "Drag: orbit · Right-drag: pan · Wheel: zoom",
+};
 
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
-const SKETCH_CONTENT = { text: "Type code and click Run!" };
+const DEFAULT_GRID_Y = 64;
+const settings = { renderDistance: DEFAULT_RENDER_DISTANCE, gridSize: 16, gridY: DEFAULT_GRID_Y };
 
-// Camera state for pan and zoom.
-const CAMERA = {
-  x: 0,
-  y: 0,
-  zoom: 1,
-  needsCentering: true, // Set when new content loads so we re-fit the view.
-};
-
-/**
- * Tile cache, keyed by "tileX,tileY" -> { status: 'pending'|'ready'|'error', pixelArray, image }.
- * Map insertion order doubles as LRU order: visited tiles are re-inserted at
- * the end (see the draw loop), so eviction only ever targets tiles that are
- * both off-screen AND haven't been touched in a while.
- */
-const TILE_CACHE = new Map();
-
-let currentRunParams = null; // { userInput, worldSeed }
-// While paused, drawing continues from whatever tiles are already cached,
-// but no new tiles are requested/generated.
+/** Parameters of the active generation run: { id, userInput, worldSeed, yMin, yMax }. */
+let currentRun = null;
+let runCounter = 0;
+// While paused, existing chunks stay on screen but no new ones are requested.
 let isPaused = true;
 
-const MOUSE_STATE = { isDragging: false, lastX: 0, lastY: 0 };
-const TOUCH_STATE = { isPinching: false, startDist: 0, startZoom: 1 };
+/** Chunk cache keyed by "cx,cz" -> { cx, cz, status: 'pending'|'ready'|'error', mesh }. */
+const chunks = new Map();
+const inFlight = new Set();
+const generationStats = { chunksBuilt: 0, totalMs: 0 };
 
-const GRID_SETTINGS = { size: TILE_SIZE, colorRGB: { r: 255, g: 255, b: 255 } };
-let gridControlsBound = false;
+const view = { mode: "free", sideIndex: 0, projection: "perspective" };
+
+const statusEl = document.getElementById("hud-status");
+const infoEl = document.getElementById("hud-info");
+let hoveredBlock = null;
+statusEl.textContent = "Type code and click Run!";
 
 // ---------------------------------------------------------------------------
-// Worker pool - tile generation runs off the main thread so it never blocks rendering.
+// Three.js setup
 // ---------------------------------------------------------------------------
-const tilePool = new TileWorkerPool(new URL("./sandbox-worker.js", import.meta.url));
+// Block colors are authored as final sRGB values, so skip three's color conversions.
+THREE.ColorManagement.enabled = false;
 
-tilePool.onTile = ({ tileX, tileY, message }) => {
-  const entry = TILE_CACHE.get(`${tileX},${tileY}`);
-  if (entry) {
-    entry.pixelArray = message;
-    entry.status = "ready";
+const canvasHost = document.querySelector("#canvas > div");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+renderer.setPixelRatio(window.devicePixelRatio);
+canvasHost.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(BACKGROUND_COLOR);
+
+const chunkMaterial = new THREE.MeshBasicMaterial({ vertexColors: true });
+
+const perspectiveCamera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 10000);
+const orthographicCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, -10000, 10000);
+let orthographicHeight = 100; // World units visible vertically at zoom 1.
+let camera = perspectiveCamera;
+let controls = null;
+
+function resize() {
+  const width = Math.max(1, canvasHost.offsetWidth);
+  const height = Math.max(1, canvasHost.offsetHeight);
+  const aspect = width / height;
+
+  renderer.setSize(width, height);
+  perspectiveCamera.aspect = aspect;
+  perspectiveCamera.updateProjectionMatrix();
+  updateOrthographicFrustum(aspect);
+}
+
+function updateOrthographicFrustum(aspect = perspectiveCamera.aspect) {
+  orthographicCamera.top = orthographicHeight / 2;
+  orthographicCamera.bottom = -orthographicHeight / 2;
+  orthographicCamera.right = (orthographicHeight * aspect) / 2;
+  orthographicCamera.left = -(orthographicHeight * aspect) / 2;
+  orthographicCamera.updateProjectionMatrix();
+}
+
+// ---------------------------------------------------------------------------
+// Camera controls
+// ---------------------------------------------------------------------------
+function createControls(target) {
+  controls?.dispose();
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.zoomToCursor = true;
+  controls.minDistance = 3;
+  controls.maxDistance = 4000;
+  controls.minZoom = 0.02;
+  controls.maxZoom = 60;
+  controls.target.copy(target);
+  applyControlMode();
+  controls.update();
+}
+
+/** Top and side views are fixed-angle map views where the left mouse button pans; Free orbits. */
+function applyControlMode() {
+  const locked = view.mode !== "free";
+  controls.enableRotate = !locked;
+  controls.mouseButtons.LEFT = locked ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+  controls.touches.ONE = locked ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
+}
+
+/** Look at the current target from `direction`, keeping the current distance. */
+function setViewDirection(direction) {
+  const distance = camera.position.distanceTo(controls.target);
+  camera.position.copy(controls.target).addScaledVector(direction.clone().normalize(), distance);
+  controls.update();
+}
+
+function setViewMode(mode) {
+  if (mode === "side") {
+    view.sideIndex = view.mode === "side" ? (view.sideIndex + 1) % VIEW_DIRECTIONS.side.length : 0;
   }
-  SKETCH_CONTENT.text = "";
+  view.mode = mode;
+  applyControlMode();
+  setViewDirection(mode === "side" ? VIEW_DIRECTIONS.side[view.sideIndex] : VIEW_DIRECTIONS[mode]);
+  updateViewButtons();
+}
+
+/** Swap between the two cameras while keeping the same target, direction and apparent scale. */
+function setProjection(projection) {
+  if (projection === view.projection) return;
+
+  const target = controls.target.clone();
+  const direction = camera.position.clone().sub(target);
+  let distance = direction.length();
+  const halfFovTan = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+
+  if (projection === "orthographic") {
+    orthographicHeight = 2 * distance * halfFovTan;
+    orthographicCamera.zoom = 1;
+    updateOrthographicFrustum();
+  } else {
+    distance = orthographicHeight / orthographicCamera.zoom / (2 * halfFovTan);
+  }
+
+  camera = projection === "orthographic" ? orthographicCamera : perspectiveCamera;
+  camera.position.copy(target).addScaledVector(direction.normalize(), distance);
+  view.projection = projection;
+  createControls(target);
+  updateViewButtons();
+}
+
+const VIEW_BUTTON_ACTIVE = ["bg-cyan-700", "text-white"];
+function updateViewButtons() {
+  for (const button of document.querySelectorAll("[data-view]")) {
+    const isActive = button.dataset.view === view.mode;
+    button.classList.toggle(VIEW_BUTTON_ACTIVE[0], isActive);
+    button.classList.toggle(VIEW_BUTTON_ACTIVE[1], isActive);
+  }
+
+  const sideButton = document.getElementById("view-side");
+  sideButton.textContent = view.mode === "side" ? `Side (${SIDE_FACING_NAMES[view.sideIndex]})` : "Side";
+  document.getElementById("projection-toggle").textContent = view.projection === "orthographic" ? "Orthographic" : "Perspective";
+  document.getElementById("view-hint").textContent = VIEW_HINTS[view.mode];
+}
+
+for (const button of document.querySelectorAll("[data-view]")) {
+  button.addEventListener("click", () => setViewMode(button.dataset.view));
+}
+document.getElementById("projection-toggle").addEventListener("click", () => {
+  setProjection(view.projection === "perspective" ? "orthographic" : "perspective");
+});
+
+// ---------------------------------------------------------------------------
+// Worker pool - chunk generation runs off the main thread so it never blocks rendering.
+// ---------------------------------------------------------------------------
+const chunkPool = new ChunkWorkerPool(new URL("./voxel-worker.js", import.meta.url));
+const MAX_IN_FLIGHT = chunkPool.size * 2;
+
+const chunkKey = (cx, cz) => `${cx},${cz}`;
+
+chunkPool.onChunk = (data) => {
+  // Results from a superseded run (code/seed/Y range changed) are stale.
+  if (!currentRun || data.runId !== currentRun.id) return;
+
+  const key = chunkKey(data.chunkX, data.chunkZ);
+  inFlight.delete(key);
+  const entry = chunks.get(key);
+  if (!entry) return;
+
+  entry.status = "ready";
+  if (data.indices.length > 0) entry.mesh = createChunkMesh(data);
+
+  generationStats.chunksBuilt++;
+  generationStats.totalMs += data.elapsed;
+  statusEl.textContent = "";
+  statusEl.classList.remove("text-red-400");
 };
 
-tilePool.onError = ({ tileX, tileY, message }) => {
-  SKETCH_CONTENT.text = message;
-  if (tileX !== undefined && tileY !== undefined) {
-    // Mark as errored so we don't keep retrying a broken tile every frame.
-    const entry = TILE_CACHE.get(`${tileX},${tileY}`);
-    if (entry) entry.status = "error";
-  }
+chunkPool.onError = (data) => {
+  if (!currentRun || data.runId !== currentRun.id) return;
+
+  const key = chunkKey(data.chunkX, data.chunkZ);
+  inFlight.delete(key);
+  // Mark as errored so we don't keep retrying a broken chunk every frame.
+  const entry = chunks.get(key);
+  if (entry) entry.status = "error";
+
+  statusEl.textContent = data.message;
+  statusEl.classList.add("text-red-400");
 };
 
-// ---------------------------------------------------------------------------
-// Small utilities
-// ---------------------------------------------------------------------------
-function clamp(value, min, max) {
-  return Math.max(min, Math.min(value, max));
+function createChunkMesh({ chunkX, chunkZ, positions, colors, faceColors, indices }) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3, true));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeBoundingSphere();
+  geometry.computeBoundingBox();
+
+  const mesh = new THREE.Mesh(geometry, chunkMaterial);
+  mesh.userData.faceColors = faceColors; // Kept off the geometry so it isn't uploaded to the GPU.
+  mesh.position.set(chunkX * CHUNK_SIZE, 0, chunkZ * CHUNK_SIZE);
+  mesh.updateMatrix();
+  mesh.matrixAutoUpdate = false;
+  scene.add(mesh);
+  return mesh;
 }
 
-function hexToRgb(hex) {
-  return {
-    r: parseInt(hex.slice(1, 3), 16),
-    g: parseInt(hex.slice(3, 5), 16),
-    b: parseInt(hex.slice(5, 7), 16),
-  };
+function disposeChunk(entry) {
+  if (!entry.mesh) return;
+  scene.remove(entry.mesh);
+  entry.mesh.geometry.dispose();
+  entry.mesh = null;
 }
 
-// ---------------------------------------------------------------------------
-// Camera helpers
-// ---------------------------------------------------------------------------
-
-/** Fit one tile to the canvas and center it - used when new content loads. */
-function centerAndFitSketch(sketch, tileSize) {
-  const { width: canvasWidth, height: canvasHeight } = sketch;
-  const scaleX = (canvasWidth - FIT_PADDING * 2) / tileSize;
-  const scaleY = (canvasHeight - FIT_PADDING * 2) / tileSize;
-  const fitZoom = Math.min(scaleX, scaleY, FIT_MAX_ZOOM);
-
-  CAMERA.x = (canvasWidth - tileSize * fitZoom) / 2;
-  CAMERA.y = (canvasHeight - tileSize * fitZoom) / 2;
-  CAMERA.zoom = fitZoom;
-  CAMERA.needsCentering = false;
-}
-
-/**
- * Zoom to `targetZoom`, keeping the world point currently under
- * (screenX, screenY) fixed on screen. Shared by wheel-zoom and pinch-zoom
- * so both behave identically.
- */
-function zoomTowardPoint(targetZoom, screenX, screenY) {
-  const oldZoom = CAMERA.zoom;
-  const newZoom = clamp(targetZoom, ZOOM_MIN, ZOOM_MAX);
-  if (oldZoom === 0) {
-    CAMERA.zoom = newZoom;
-    return;
-  }
-
-  const zoomChange = newZoom - oldZoom;
-  CAMERA.x -= (screenX - CAMERA.x) * (zoomChange / oldZoom);
-  CAMERA.y -= (screenY - CAMERA.y) * (zoomChange / oldZoom);
-  CAMERA.zoom = newZoom;
-}
-
-// ---------------------------------------------------------------------------
-// Tile cache
-// ---------------------------------------------------------------------------
-
-/** Range of tile coordinates currently visible on screen, plus a one-tile buffer. */
-function getVisibleTileRange(sketch, tileSize) {
-  const worldMinX = -CAMERA.x / CAMERA.zoom;
-  const worldMinY = -CAMERA.y / CAMERA.zoom;
-  const worldMaxX = (sketch.width - CAMERA.x) / CAMERA.zoom;
-  const worldMaxY = (sketch.height - CAMERA.y) / CAMERA.zoom;
-
-  return {
-    minTX: Math.floor(worldMinX / tileSize) - 1,
-    maxTX: Math.floor(worldMaxX / tileSize) + 1,
-    minTY: Math.floor(worldMinY / tileSize) - 1,
-    maxTY: Math.floor(worldMaxY / tileSize) + 1,
-  };
+function clearChunks() {
+  for (const entry of chunks.values()) disposeChunk(entry);
+  chunks.clear();
+  inFlight.clear();
+  setHoveredBlock(null);
+  generationStats.chunksBuilt = 0;
+  generationStats.totalMs = 0;
 }
 
 /**
- * Evict the least-recently-visited off-screen tiles once the cache exceeds
- * its budget. Tiles inside `range` (i.e. currently on screen) are never
- * evicted, no matter how far over budget the cache is - only tiles that are
- * both off-screen AND stale get dropped, and only until we're back under
- * budget.
+ * Evict chunks far from the camera target, then (unless paused) queue the
+ * nearest missing chunks within render distance. In-flight work is capped so
+ * a distant request never sits in a worker queue after the camera has moved on.
  */
-function pruneTileCache(range) {
-  if (TILE_CACHE.size <= MAX_CACHED_TILES) return;
+function updateChunks() {
+  if (!currentRun) return;
 
-  for (const [key] of TILE_CACHE) {
-    if (TILE_CACHE.size <= MAX_CACHED_TILES) break;
+  const radius = settings.renderDistance;
+  const centerX = controls.target.x;
+  const centerZ = controls.target.z;
+  const centerChunkX = Math.floor(centerX / CHUNK_SIZE);
+  const centerChunkZ = Math.floor(centerZ / CHUNK_SIZE);
 
-    const [tx, ty] = key.split(",").map(Number);
-    const isVisible = tx >= range.minTX && tx <= range.maxTX && ty >= range.minTY && ty <= range.maxTY;
-    if (!isVisible) TILE_CACHE.delete(key);
-  }
-}
-
-/**
- * Queue generation for uncached tiles inside `range`, closest to the
- * viewport center first, capped at MAX_NEW_REQUESTS_PER_FRAME per call.
- * See the constant's comment for why the cap exists.
- */
-function requestVisibleTiles(sketch, range) {
-  if (!currentRunParams) return;
-
-  const centerTX = (sketch.width / 2 - CAMERA.x) / CAMERA.zoom / TILE_SIZE;
-  const centerTY = (sketch.height / 2 - CAMERA.y) / CAMERA.zoom / TILE_SIZE;
-
-  const pending = [];
-  for (let ty = range.minTY; ty <= range.maxTY; ty++) {
-    for (let tx = range.minTX; tx <= range.maxTX; tx++) {
-      const key = `${tx},${ty}`;
-      if (!TILE_CACHE.has(key)) pending.push({ tx, ty, key });
+  const keepRadius = radius + EVICTION_MARGIN;
+  for (const [key, entry] of chunks) {
+    if (entry.status === "pending") continue;
+    if (Math.max(Math.abs(entry.cx - centerChunkX), Math.abs(entry.cz - centerChunkZ)) > keepRadius) {
+      disposeChunk(entry);
+      chunks.delete(key);
     }
   }
-  if (pending.length === 0) return;
 
-  pending.sort((a, b) => {
-    const da = (a.tx - centerTX) ** 2 + (a.ty - centerTY) ** 2;
-    const db = (b.tx - centerTX) ** 2 + (b.ty - centerTY) ** 2;
-    return da - db;
-  });
+  const slots = MAX_IN_FLIGHT - inFlight.size;
+  if (isPaused || slots <= 0) return;
 
-  for (const { tx, ty, key } of pending.slice(0, MAX_NEW_REQUESTS_PER_FRAME)) {
-    TILE_CACHE.set(key, { status: "pending", pixelArray: null, image: null });
-    tilePool.requestTile({
-      userInput: currentRunParams.userInput,
-      worldSeed: currentRunParams.worldSeed,
-      tileX: tx,
-      tileY: ty,
-      tileSize: TILE_SIZE,
+  const missing = [];
+  for (let cz = centerChunkZ - radius; cz <= centerChunkZ + radius; cz++) {
+    for (let cx = centerChunkX - radius; cx <= centerChunkX + radius; cx++) {
+      if (chunks.has(chunkKey(cx, cz))) continue;
+      const distance = (cx * CHUNK_SIZE + CHUNK_SIZE / 2 - centerX) ** 2 + (cz * CHUNK_SIZE + CHUNK_SIZE / 2 - centerZ) ** 2;
+      if (distance <= (radius + 0.5) ** 2 * CHUNK_SIZE ** 2) missing.push({ cx, cz, distance });
+    }
+  }
+  missing.sort((a, b) => a.distance - b.distance);
+
+  for (const { cx, cz } of missing.slice(0, slots)) {
+    const key = chunkKey(cx, cz);
+    chunks.set(key, { cx, cz, status: "pending", mesh: null });
+    inFlight.add(key);
+    chunkPool.requestChunk({
+      runId: currentRun.id,
+      userInput: currentRun.userInput,
+      worldSeed: currentRun.worldSeed,
+      chunkX: cx,
+      chunkZ: cz,
+      yMin: currentRun.yMin,
+      yMax: currentRun.yMax,
     });
   }
 }
 
 // ---------------------------------------------------------------------------
-// Rendering
+// Grid overlay - a horizontal grid at a configurable height, following the camera target in X/Z.
 // ---------------------------------------------------------------------------
+const gridMaterial = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthTest: false });
+const grid = new THREE.LineSegments(new THREE.BufferGeometry(), gridMaterial);
+grid.renderOrder = 10;
+grid.frustumCulled = false;
+scene.add(grid);
+let gridBuiltFor = "";
 
-/** Build a p5.Image from a flat RGBA pixel array (assumes a square tile). */
-function imageFromArray(sketch, pixelArray) {
-  if (!pixelArray || pixelArray.length === 0) return null;
+function updateGrid() {
+  const size = settings.gridSize;
+  grid.visible = size > 0;
+  if (!grid.visible) return;
 
-  const pixelCount = pixelArray.length / 4; // RGBA = 4 bytes per pixel
-  const size = Math.sqrt(pixelCount);
-  if (size !== Math.floor(size)) {
-    console.warn("Pixel array length does not form a perfect square");
-    return null;
-  }
-
-  const img = sketch.createImage(size, size);
-  img.loadPixels();
-  img.pixels.set(pixelArray);
-  img.updatePixels();
-  return img;
-}
-
-/** Draw one tile at its world position, lazily building its image once pixel data has arrived. */
-function drawTile(sketch, tx, ty, tileSize, entry) {
-  if (!entry) return;
-
-  if (entry.status === "ready" && !entry.image && entry.pixelArray) {
-    entry.image = imageFromArray(sketch, entry.pixelArray);
-    entry.pixelArray = null; // free the raw buffer once the image is built
-  }
-
-  if (entry.image) {
-    sketch.image(entry.image, tx * tileSize, ty * tileSize, tileSize, tileSize);
-  }
-}
-
-/**
- * Bind the grid controls once and cache their parsed values, updating only
- * on change instead of re-reading + re-parsing the DOM every frame.
- */
-function bindGridControls() {
-  if (gridControlsBound) return;
-
-  const sizeInput = document.getElementById("gridSizeInput");
-  const colorInput = document.getElementById("gridColorInput");
-  if (!sizeInput || !colorInput) return; // DOM not ready yet - try again next frame
-
-  const syncSize = () => {
-    const parsed = parseInt(sizeInput.value, 10);
-    GRID_SETTINGS.size = Number.isFinite(parsed) && parsed > 0 ? parsed : TILE_SIZE;
-  };
-  const syncColor = () => {
-    GRID_SETTINGS.colorRGB = hexToRgb(colorInput.value);
-  };
-
-  sizeInput.addEventListener("input", syncSize);
-  colorInput.addEventListener("input", syncColor);
-  syncSize();
-  syncColor();
-  gridControlsBound = true;
-}
-
-/** Draw grid overlay that moves and zooms with content, spanning the visible world area. */
-function drawGrid(sketch, range, tileSize) {
-  bindGridControls();
-  const gridSize = GRID_SETTINGS.size;
-  const { r, g, b } = GRID_SETTINGS.colorRGB;
-
-  const worldMinX = range.minTX * tileSize;
-  const worldMaxX = (range.maxTX + 1) * tileSize;
-  const worldMinY = range.minTY * tileSize;
-  const worldMaxY = (range.maxTY + 1) * tileSize;
-
-  sketch.push();
-  sketch.translate(CAMERA.x, CAMERA.y);
-  sketch.scale(CAMERA.zoom);
-  sketch.blendMode(sketch.DIFFERENCE);
-  sketch.stroke(r, g, b, 200);
-  sketch.strokeWeight(1 / CAMERA.zoom); // keep stroke visually constant regardless of zoom
-
-  const startX = Math.floor(worldMinX / gridSize) * gridSize;
-  for (let x = startX; x <= worldMaxX; x += gridSize) sketch.line(x, worldMinY, x, worldMaxY);
-
-  const startY = Math.floor(worldMinY / gridSize) * gridSize;
-  for (let y = startY; y <= worldMaxY; y += gridSize) sketch.line(worldMinX, y, worldMaxX, y);
-
-  sketch.pop();
-}
-
-/** Debug overlay showing world coordinates under the cursor and current zoom. */
-function drawDebugInfo(sketch) {
-  const worldX = (sketch.mouseX - CAMERA.x) / CAMERA.zoom;
-  const worldY = (sketch.mouseY - CAMERA.y) / CAMERA.zoom;
-
-  sketch.textSize(12);
-  sketch.textAlign(sketch.LEFT, sketch.TOP);
-  sketch.fill(255);
-  sketch.noStroke();
-  sketch.text(`Pos: (${Math.floor(worldX)}, ${Math.floor(worldY)})\nZoom: ${CAMERA.zoom.toFixed(2)}x`, 10, 10);
-}
-
-// ---------------------------------------------------------------------------
-// Touch helpers
-// ---------------------------------------------------------------------------
-
-/** Convert a Touch object to canvas-local coordinates. */
-function getTouchPos(sketch, touch) {
-  const rect = sketch.canvas.getBoundingClientRect();
-  return { x: touch.clientX - rect.left, y: touch.clientY - rect.top };
-}
-
-/** Single-finger pan and two-finger pinch-to-zoom on the canvas. */
-function bindTouchControls(sketch) {
-  const canvasEl = sketch.canvas;
-
-  const startPan = (touch) => {
-    const pos = getTouchPos(sketch, touch);
-    MOUSE_STATE.isDragging = true;
-    MOUSE_STATE.lastX = pos.x;
-    MOUSE_STATE.lastY = pos.y;
-  };
-
-  const getPinchState = (touches) => {
-    const p1 = getTouchPos(sketch, touches[0]);
-    const p2 = getTouchPos(sketch, touches[1]);
-    return { dist: Math.hypot(p2.x - p1.x, p2.y - p1.y), midX: (p1.x + p2.x) / 2, midY: (p1.y + p2.y) / 2 };
-  };
-
-  const stopGestures = () => {
-    MOUSE_STATE.isDragging = false;
-    TOUCH_STATE.isPinching = false;
-  };
-
-  canvasEl.addEventListener(
-    "touchstart",
-    (e) => {
-      if (e.touches.length === 1) {
-        startPan(e.touches[0]);
-      } else if (e.touches.length === 2) {
-        MOUSE_STATE.isDragging = false;
-        TOUCH_STATE.isPinching = true;
-        TOUCH_STATE.startDist = getPinchState(e.touches).dist;
-        TOUCH_STATE.startZoom = CAMERA.zoom;
-      }
-
-      // Prevent page from scrolling while interacting with the canvas.
-      e.preventDefault();
-    },
-    { passive: false },
-  );
-
-  canvasEl.addEventListener(
-    "touchmove",
-    (e) => {
-      if (TOUCH_STATE.isPinching && e.touches.length >= 2) {
-        if (TOUCH_STATE.startDist > 0) {
-          const { dist, midX, midY } = getPinchState(e.touches);
-          zoomTowardPoint(TOUCH_STATE.startZoom * (dist / TOUCH_STATE.startDist), midX, midY);
-        }
-        e.preventDefault();
-      } else if (MOUSE_STATE.isDragging && e.touches.length === 1) {
-        const pos = getTouchPos(sketch, e.touches[0]);
-        CAMERA.x += pos.x - MOUSE_STATE.lastX;
-        CAMERA.y += pos.y - MOUSE_STATE.lastY;
-        MOUSE_STATE.lastX = pos.x;
-        MOUSE_STATE.lastY = pos.y;
-        e.preventDefault();
-      }
-    },
-    { passive: false },
-  );
-
-  canvasEl.addEventListener("touchend", (e) => {
-    if (e.touches.length === 0) {
-      stopGestures();
-    } else if (e.touches.length === 1) {
-      // One touch remains after a pinch: continue as a pan.
-      TOUCH_STATE.isPinching = false;
-      startPan(e.touches[0]);
+  const extent = settings.renderDistance * CHUNK_SIZE;
+  const halfLines = Math.min(Math.ceil(extent / size), MAX_GRID_LINES_PER_AXIS);
+  const builtFor = `${size}|${halfLines}`;
+  if (builtFor !== gridBuiltFor) {
+    const half = halfLines * size;
+    const points = [];
+    for (let i = -halfLines; i <= halfLines; i++) {
+      points.push(i * size, 0, -half, i * size, 0, half, -half, 0, i * size, half, 0, i * size);
     }
+    grid.geometry.dispose();
+    grid.geometry = new THREE.BufferGeometry();
+    grid.geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+    gridBuiltFor = builtFor;
+  }
+
+  // Snap to the grid spacing so lines stay fixed in the world while the target moves.
+  grid.position.set(Math.round(controls.target.x / size) * size, settings.gridY, Math.round(controls.target.z / size) * size);
+}
+
+// ---------------------------------------------------------------------------
+// Hover inspector
+// ---------------------------------------------------------------------------
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let hoverQueued = false;
+let lastPointerEvent = null;
+
+// Highlight: a translucent fill plus an outline, slightly larger than the block to avoid z-fighting.
+const HIGHLIGHT_SCALE = 1.004;
+const highlight = new THREE.Group();
+highlight.visible = false;
+highlight.renderOrder = 5;
+{
+  const box = new THREE.BoxGeometry(HIGHLIGHT_SCALE, HIGHLIGHT_SCALE, HIGHLIGHT_SCALE);
+  const fill = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.28, depthWrite: false }));
+  const outline = new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({ color: 0xffffff }));
+  highlight.add(fill, outline);
+}
+scene.add(highlight);
+
+function setHoveredBlock(block) {
+  hoveredBlock = block;
+  highlight.visible = block !== null;
+  if (block) highlight.position.set(block.x + 0.5, block.y + 0.5, block.z + 0.5);
+}
+
+function pickBlock() {
+  hoverQueued = false;
+  const event = lastPointerEvent;
+  if (!event || event.buttons !== 0) {
+    setHoveredBlock(null);
+    return;
+  }
+
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+
+  const meshes = [];
+  for (const entry of chunks.values()) if (entry.mesh) meshes.push(entry.mesh);
+  const hit = raycaster.intersectObjects(meshes, false)[0];
+  if (!hit) {
+    setHoveredBlock(null);
+    return;
+  }
+
+  // Step half a block back along the face normal so the point lands inside the block that was hit.
+  // Each face is a quad of two triangles, and the worker stored one unshaded color per quad.
+  const faceColors = hit.object.userData.faceColors;
+  const colorOffset = (hit.faceIndex >> 1) * 3;
+  setHoveredBlock({
+    x: Math.floor(hit.point.x - hit.face.normal.x * 0.5),
+    y: Math.floor(hit.point.y - hit.face.normal.y * 0.5),
+    z: Math.floor(hit.point.z - hit.face.normal.z * 0.5),
+    r: faceColors[colorOffset],
+    g: faceColors[colorOffset + 1],
+    b: faceColors[colorOffset + 2],
   });
-
-  canvasEl.addEventListener("touchcancel", stopGestures);
 }
 
-/** Draw every visible tile, refreshing its LRU position on the way. */
-function drawTiles(sketch, range) {
-  sketch.push();
-  sketch.translate(CAMERA.x, CAMERA.y);
-  sketch.scale(CAMERA.zoom);
-  for (let ty = range.minTY; ty <= range.maxTY; ty++) {
-    for (let tx = range.minTX; tx <= range.maxTX; tx++) {
-      const key = `${tx},${ty}`;
-      const entry = TILE_CACHE.get(key);
-      if (entry) {
-        // Touch LRU order so on-screen tiles are never the ones evicted.
-        TILE_CACHE.delete(key);
-        TILE_CACHE.set(key, entry);
-      }
-      drawTile(sketch, tx, ty, TILE_SIZE, entry);
-    }
+function queuePick() {
+  if (hoverQueued) return;
+  hoverQueued = true;
+  requestAnimationFrame(pickBlock);
+}
+
+renderer.domElement.addEventListener("pointermove", (event) => {
+  lastPointerEvent = event;
+  queuePick();
+});
+// Zooming moves the scene under a stationary pointer, so the hovered block has to be re-picked.
+renderer.domElement.addEventListener("wheel", () => {
+  if (lastPointerEvent) queuePick();
+});
+renderer.domElement.addEventListener("pointerleave", () => {
+  lastPointerEvent = null;
+  setHoveredBlock(null);
+});
+
+const toHex = (channel) => channel.toString(16).padStart(2, "0");
+
+function updateInfo() {
+  let blockInfo = "Block: -";
+  if (hoveredBlock) {
+    const { x, y, z, r, g, b } = hoveredBlock;
+    const unit = (channel) => (channel / 255).toFixed(2);
+    blockInfo =
+      `Block: ${x}, ${y}, ${z}\n` + `RGB: ${r}, ${g}, ${b}  #${toHex(r)}${toHex(g)}${toHex(b)}\n` + `     ${unit(r)}, ${unit(g)}, ${unit(b)}`;
   }
-  sketch.pop();
+
+  let ready = 0;
+  for (const entry of chunks.values()) if (entry.status === "ready") ready++;
+  const average = generationStats.chunksBuilt > 0 ? ` · ${Math.round(generationStats.totalMs / generationStats.chunksBuilt)} ms/chunk` : "";
+  const generating = inFlight.size > 0 ? ` (${inFlight.size} generating)` : "";
+
+  infoEl.textContent = currentRun ? `${blockInfo}\nChunks: ${ready}${generating}${average}` : "";
 }
 
 // ---------------------------------------------------------------------------
-// p5 sketch
+// Settings inputs
 // ---------------------------------------------------------------------------
-new p5((sketch) => {
-  const isMouseOverCanvas = () =>
-    sketch.mouseX >= 0 && sketch.mouseX <= sketch.width && sketch.mouseY >= 0 && sketch.mouseY <= sketch.height;
+const readInt = (id, fallback) => {
+  const parsed = parseInt(document.getElementById(id)?.value, 10);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
 
-  sketch.setup = () => {
-    const canvasDiv = document.querySelector("#canvas > div");
-    sketch.createCanvas(canvasDiv.offsetWidth, canvasDiv.offsetHeight).parent(canvasDiv);
-    sketch.noSmooth();
-    bindTouchControls(sketch);
+function bindSettingsInputs() {
+  const renderDistance = document.getElementById("renderDistanceInput");
+  const gridSize = document.getElementById("gridSizeInput");
+  const gridY = document.getElementById("gridYInput");
+  const gridColor = document.getElementById("gridColorInput");
+
+  const syncRenderDistance = () => {
+    settings.renderDistance = Math.min(Math.max(readInt("renderDistanceInput", DEFAULT_RENDER_DISTANCE), 1), MAX_RENDER_DISTANCE);
   };
-
-  sketch.draw = () => {
-    sketch.background(31, 39, 55); // Tailwind bg-gray-800
-
-    if (currentRunParams) {
-      // Center and fit if this is new content.
-      if (CAMERA.needsCentering) centerAndFitSketch(sketch, TILE_SIZE);
-
-      const range = getVisibleTileRange(sketch, TILE_SIZE);
-
-      // While playing, evict far-away stale tiles and request generation of
-      // any newly visible ones. While paused, just draw what's cached.
-      if (!isPaused) {
-        pruneTileCache(range);
-        requestVisibleTiles(sketch, range);
-      }
-
-      drawTiles(sketch, range);
-      drawGrid(sketch, range, TILE_SIZE);
-      drawDebugInfo(sketch);
-    }
-
-    sketch.textSize(16);
-    sketch.textAlign(sketch.RIGHT, sketch.BOTTOM);
-    sketch.fill(255);
-    sketch.noStroke();
-    sketch.text(SKETCH_CONTENT.text, sketch.width - 10, sketch.height - 10);
+  const syncGridSize = () => {
+    settings.gridSize = Math.max(readInt("gridSizeInput", 16), 0);
   };
-
-  sketch.windowResized = () => {
-    const canvasDiv = document.querySelector("#canvas > div");
-    if (canvasDiv) sketch.resizeCanvas(canvasDiv.offsetWidth, canvasDiv.offsetHeight);
+  const syncGridY = () => {
+    settings.gridY = readInt("gridYInput", DEFAULT_GRID_Y);
   };
+  const syncGridColor = () => gridMaterial.color.set(gridColor.value);
 
-  sketch.mouseWheel = (event) => {
-    if (!isMouseOverCanvas()) return;
+  renderDistance.addEventListener("input", syncRenderDistance);
+  gridSize.addEventListener("input", syncGridSize);
+  gridY.addEventListener("input", syncGridY);
+  gridColor.addEventListener("input", syncGridColor);
+  syncRenderDistance();
+  syncGridSize();
+  syncGridY();
+  syncGridColor();
 
-    const targetZoom = CAMERA.zoom * (1 - event.delta * ZOOM_WHEEL_SPEED * 0.001);
-    zoomTowardPoint(targetZoom, sketch.mouseX, sketch.mouseY);
+  // Seed and Y range change what every chunk contains, so restart a live run right away.
+  for (const id of ["worldSeedInput", "yMinInput", "yMaxInput"]) {
+    document.getElementById(id).addEventListener("change", () => {
+      if (!isPaused) startRun();
+    });
+  }
+}
 
-    event.preventDefault();
-    return false;
-  };
+function readYRange() {
+  const clampY = (value) => Math.min(Math.max(value, -2048), 2048);
+  const yMin = clampY(readInt("yMinInput", DEFAULT_Y_MIN));
+  const yMax = Math.min(Math.max(clampY(readInt("yMaxInput", DEFAULT_Y_MAX)), yMin), yMin + MAX_WORLD_HEIGHT - 1);
+  return { yMin, yMax };
+}
 
-  sketch.mousePressed = () => {
-    if (!isMouseOverCanvas()) return;
+// ---------------------------------------------------------------------------
+// Render loop
+// ---------------------------------------------------------------------------
+function frame() {
+  controls.update();
+  updateChunks();
+  updateGrid();
+  updateInfo();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
 
-    MOUSE_STATE.isDragging = true;
-    MOUSE_STATE.lastX = sketch.mouseX;
-    MOUSE_STATE.lastY = sketch.mouseY;
-    return false;
-  };
+resize();
+new ResizeObserver(resize).observe(canvasHost);
+window.addEventListener("resize", resize);
 
-  sketch.mouseDragged = () => {
-    if (!MOUSE_STATE.isDragging) return;
-
-    CAMERA.x += sketch.mouseX - MOUSE_STATE.lastX;
-    CAMERA.y += sketch.mouseY - MOUSE_STATE.lastY;
-    MOUSE_STATE.lastX = sketch.mouseX;
-    MOUSE_STATE.lastY = sketch.mouseY;
-    return false;
-  };
-
-  sketch.mouseReleased = () => {
-    MOUSE_STATE.isDragging = false;
-  };
-}, "canvas");
+camera.position.copy(INITIAL_TARGET).addScaledVector(VIEW_DIRECTIONS.free.clone().normalize(), INITIAL_DISTANCE);
+createControls(INITIAL_TARGET);
+bindSettingsInputs();
+updateViewButtons();
+requestAnimationFrame(frame);
 
 // ---------------------------------------------------------------------------
 // Run / pause button
@@ -523,16 +542,24 @@ function setRunButtonState(paused) {
   button.querySelector("span").textContent = paused ? "Run" : "Pause";
 }
 
-/** Resume generation, starting a fresh run (and dropping cached tiles) if the code or seed changed. */
+/** Resume generation, starting a fresh run (and dropping cached chunks) if the code, seed or Y range changed. */
 function startRun() {
   const userInput = editor.getValue();
   const worldSeed = getWorldSeed();
+  const { yMin, yMax } = readYRange();
 
-  if (!currentRunParams || currentRunParams.userInput !== userInput || currentRunParams.worldSeed !== worldSeed) {
-    TILE_CACHE.clear();
-    currentRunParams = { userInput, worldSeed };
-    SKETCH_CONTENT.text = "";
-    CAMERA.needsCentering = true;
+  const isNewRun =
+    !currentRun ||
+    currentRun.userInput !== userInput ||
+    currentRun.worldSeed !== worldSeed ||
+    currentRun.yMin !== yMin ||
+    currentRun.yMax !== yMax;
+
+  if (isNewRun) {
+    clearChunks();
+    currentRun = { id: ++runCounter, userInput, worldSeed, yMin, yMax };
+    statusEl.textContent = "";
+    statusEl.classList.remove("text-red-400");
   }
 
   isPaused = false;
@@ -552,4 +579,3 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
   }
 });
-
