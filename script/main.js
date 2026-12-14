@@ -1,5 +1,7 @@
 import p5 from "p5";
+import { editor } from "./codemirror-setup.js";
 import TileWorkerPool from "./tile-worker-pool.js";
+import { getWorldSeed } from "./utils.js";
 
 /**
  * Infinite, lazily-generated tile map.
@@ -20,7 +22,7 @@ const TILE_SIZE = 64; // World units (and source pixels) per generated tile.
 // Cache budget. Tiles currently on screen are never evicted regardless of
 // budget - only off-screen, least-recently-visited tiles are dropped, and
 // only once the cache is over this size. Each cached tile is a 64x64 RGBA
-// p5.Image (~16KB raw), so 8000 tiles is roughly ~128MB - tune down if
+// p5.Image (~16KB raw), so 4000 tiles is roughly ~64MB - tune down if
 // running somewhere memory-constrained (e.g. mobile).
 const MAX_CACHED_TILES = 4000;
 
@@ -103,9 +105,9 @@ function clamp(value, min, max) {
 
 function hexToRgb(hex) {
   return {
-    r: parseInt(hex.substr(1, 2), 16),
-    g: parseInt(hex.substr(3, 2), 16),
-    b: parseInt(hex.substr(5, 2), 16),
+    r: parseInt(hex.slice(1, 3), 16),
+    g: parseInt(hex.slice(3, 5), 16),
+    b: parseInt(hex.slice(5, 7), 16),
   };
 }
 
@@ -115,8 +117,6 @@ function hexToRgb(hex) {
 
 /** Fit one tile to the canvas and center it - used when new content loads. */
 function centerAndFitSketch(sketch, tileSize) {
-  if (!tileSize) return;
-
   const { width: canvasWidth, height: canvasHeight } = sketch;
   const scaleX = (canvasWidth - FIT_PADDING * 2) / tileSize;
   const scaleY = (canvasHeight - FIT_PADDING * 2) / tileSize;
@@ -240,7 +240,7 @@ function imageFromArray(sketch, pixelArray) {
 
   const img = sketch.createImage(size, size);
   img.loadPixels();
-  for (let i = 0; i < pixelArray.length; i++) img.pixels[i] = pixelArray[i];
+  img.pixels.set(pixelArray);
   img.updatePixels();
   return img;
 }
@@ -288,7 +288,7 @@ function bindGridControls() {
 /** Draw grid overlay that moves and zooms with content, spanning the visible world area. */
 function drawGrid(sketch, range, tileSize) {
   bindGridControls();
-  const gridSize = GRID_SETTINGS.size || tileSize;
+  const gridSize = GRID_SETTINGS.size;
   const { r, g, b } = GRID_SETTINGS.colorRGB;
 
   const worldMinX = range.minTX * tileSize;
@@ -334,91 +334,112 @@ function getTouchPos(sketch, touch) {
   return { x: touch.clientX - rect.left, y: touch.clientY - rect.top };
 }
 
+/** Single-finger pan and two-finger pinch-to-zoom on the canvas. */
+function bindTouchControls(sketch) {
+  const canvasEl = sketch.canvas;
+
+  const startPan = (touch) => {
+    const pos = getTouchPos(sketch, touch);
+    MOUSE_STATE.isDragging = true;
+    MOUSE_STATE.lastX = pos.x;
+    MOUSE_STATE.lastY = pos.y;
+  };
+
+  const getPinchState = (touches) => {
+    const p1 = getTouchPos(sketch, touches[0]);
+    const p2 = getTouchPos(sketch, touches[1]);
+    return { dist: Math.hypot(p2.x - p1.x, p2.y - p1.y), midX: (p1.x + p2.x) / 2, midY: (p1.y + p2.y) / 2 };
+  };
+
+  const stopGestures = () => {
+    MOUSE_STATE.isDragging = false;
+    TOUCH_STATE.isPinching = false;
+  };
+
+  canvasEl.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches.length === 1) {
+        startPan(e.touches[0]);
+      } else if (e.touches.length === 2) {
+        MOUSE_STATE.isDragging = false;
+        TOUCH_STATE.isPinching = true;
+        TOUCH_STATE.startDist = getPinchState(e.touches).dist;
+        TOUCH_STATE.startZoom = CAMERA.zoom;
+      }
+
+      // Prevent page from scrolling while interacting with the canvas.
+      e.preventDefault();
+    },
+    { passive: false },
+  );
+
+  canvasEl.addEventListener(
+    "touchmove",
+    (e) => {
+      if (TOUCH_STATE.isPinching && e.touches.length >= 2) {
+        if (TOUCH_STATE.startDist > 0) {
+          const { dist, midX, midY } = getPinchState(e.touches);
+          zoomTowardPoint(TOUCH_STATE.startZoom * (dist / TOUCH_STATE.startDist), midX, midY);
+        }
+        e.preventDefault();
+      } else if (MOUSE_STATE.isDragging && e.touches.length === 1) {
+        const pos = getTouchPos(sketch, e.touches[0]);
+        CAMERA.x += pos.x - MOUSE_STATE.lastX;
+        CAMERA.y += pos.y - MOUSE_STATE.lastY;
+        MOUSE_STATE.lastX = pos.x;
+        MOUSE_STATE.lastY = pos.y;
+        e.preventDefault();
+      }
+    },
+    { passive: false },
+  );
+
+  canvasEl.addEventListener("touchend", (e) => {
+    if (e.touches.length === 0) {
+      stopGestures();
+    } else if (e.touches.length === 1) {
+      // One touch remains after a pinch: continue as a pan.
+      TOUCH_STATE.isPinching = false;
+      startPan(e.touches[0]);
+    }
+  });
+
+  canvasEl.addEventListener("touchcancel", stopGestures);
+}
+
+/** Draw every visible tile, refreshing its LRU position on the way. */
+function drawTiles(sketch, range) {
+  sketch.push();
+  sketch.translate(CAMERA.x, CAMERA.y);
+  sketch.scale(CAMERA.zoom);
+  for (let ty = range.minTY; ty <= range.maxTY; ty++) {
+    for (let tx = range.minTX; tx <= range.maxTX; tx++) {
+      const key = `${tx},${ty}`;
+      const entry = TILE_CACHE.get(key);
+      if (entry) {
+        // Touch LRU order so on-screen tiles are never the ones evicted.
+        TILE_CACHE.delete(key);
+        TILE_CACHE.set(key, entry);
+      }
+      drawTile(sketch, tx, ty, TILE_SIZE, entry);
+    }
+  }
+  sketch.pop();
+}
+
 // ---------------------------------------------------------------------------
 // p5 sketch
 // ---------------------------------------------------------------------------
 new p5((sketch) => {
+  const isMouseOverCanvas = () =>
+    sketch.mouseX >= 0 && sketch.mouseX <= sketch.width && sketch.mouseY >= 0 && sketch.mouseY <= sketch.height;
+
   sketch.setup = () => {
     const canvasDiv = document.querySelector("#canvas > div");
     sketch.createCanvas(canvasDiv.offsetWidth, canvasDiv.offsetHeight).parent(canvasDiv);
     sketch.noSmooth();
-
-    // Attach touch listeners to support single-finger pan and two-finger pinch-to-zoom.
-    const canvasEl = sketch.canvas;
-
-    canvasEl.addEventListener(
-      "touchstart",
-      (e) => {
-        if (!e.touches) return;
-
-        if (e.touches.length === 1) {
-          const pos = getTouchPos(sketch, e.touches[0]);
-          MOUSE_STATE.isDragging = true;
-          MOUSE_STATE.lastX = pos.x;
-          MOUSE_STATE.lastY = pos.y;
-        } else if (e.touches.length === 2) {
-          MOUSE_STATE.isDragging = false;
-          TOUCH_STATE.isPinching = true;
-          const p1 = getTouchPos(sketch, e.touches[0]);
-          const p2 = getTouchPos(sketch, e.touches[1]);
-          TOUCH_STATE.startDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-          TOUCH_STATE.startZoom = CAMERA.zoom;
-        }
-
-        // Prevent page from scrolling while interacting with the canvas.
-        e.preventDefault();
-      },
-      { passive: false },
-    );
-
-    canvasEl.addEventListener(
-      "touchmove",
-      (e) => {
-        if (!e.touches) return;
-
-        if (TOUCH_STATE.isPinching && e.touches.length >= 2) {
-          const p1 = getTouchPos(sketch, e.touches[0]);
-          const p2 = getTouchPos(sketch, e.touches[1]);
-          const newDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-
-          if (TOUCH_STATE.startDist > 0) {
-            const midX = (p1.x + p2.x) / 2;
-            const midY = (p1.y + p2.y) / 2;
-            const targetZoom = TOUCH_STATE.startZoom * (newDist / TOUCH_STATE.startDist);
-            zoomTowardPoint(targetZoom, midX, midY);
-          }
-
-          e.preventDefault();
-        } else if (MOUSE_STATE.isDragging && e.touches.length === 1) {
-          const pos = getTouchPos(sketch, e.touches[0]);
-          CAMERA.x += pos.x - MOUSE_STATE.lastX;
-          CAMERA.y += pos.y - MOUSE_STATE.lastY;
-          MOUSE_STATE.lastX = pos.x;
-          MOUSE_STATE.lastY = pos.y;
-          e.preventDefault();
-        }
-      },
-      { passive: false },
-    );
-
-    canvasEl.addEventListener("touchend", (e) => {
-      if (!e.touches || e.touches.length === 0) {
-        MOUSE_STATE.isDragging = false;
-        TOUCH_STATE.isPinching = false;
-      } else if (e.touches.length === 1) {
-        // If one touch remains, switch to pan mode.
-        const pos = getTouchPos(sketch, e.touches[0]);
-        MOUSE_STATE.isDragging = true;
-        MOUSE_STATE.lastX = pos.x;
-        MOUSE_STATE.lastY = pos.y;
-        TOUCH_STATE.isPinching = false;
-      }
-    });
-
-    canvasEl.addEventListener("touchcancel", () => {
-      MOUSE_STATE.isDragging = false;
-      TOUCH_STATE.isPinching = false;
-    });
+    bindTouchControls(sketch);
   };
 
   sketch.draw = () => {
@@ -437,24 +458,7 @@ new p5((sketch) => {
         requestVisibleTiles(sketch, range);
       }
 
-      // Apply transformations then draw each visible tile.
-      sketch.push();
-      sketch.translate(CAMERA.x, CAMERA.y);
-      sketch.scale(CAMERA.zoom);
-      for (let ty = range.minTY; ty <= range.maxTY; ty++) {
-        for (let tx = range.minTX; tx <= range.maxTX; tx++) {
-          const key = `${tx},${ty}`;
-          const entry = TILE_CACHE.get(key);
-          if (entry) {
-            // Touch LRU order so on-screen tiles are never the ones evicted.
-            TILE_CACHE.delete(key);
-            TILE_CACHE.set(key, entry);
-          }
-          drawTile(sketch, tx, ty, TILE_SIZE, entry);
-        }
-      }
-      sketch.pop();
-
+      drawTiles(sketch, range);
       drawGrid(sketch, range, TILE_SIZE);
       drawDebugInfo(sketch);
     }
@@ -471,10 +475,8 @@ new p5((sketch) => {
     if (canvasDiv) sketch.resizeCanvas(canvasDiv.offsetWidth, canvasDiv.offsetHeight);
   };
 
-  // Mouse wheel for zoom.
   sketch.mouseWheel = (event) => {
-    const isOverCanvas = sketch.mouseX >= 0 && sketch.mouseX <= sketch.width && sketch.mouseY >= 0 && sketch.mouseY <= sketch.height;
-    if (!isOverCanvas) return;
+    if (!isMouseOverCanvas()) return;
 
     const targetZoom = CAMERA.zoom * (1 - event.delta * ZOOM_WHEEL_SPEED * 0.001);
     zoomTowardPoint(targetZoom, sketch.mouseX, sketch.mouseY);
@@ -483,10 +485,8 @@ new p5((sketch) => {
     return false;
   };
 
-  // Mouse events for panning.
   sketch.mousePressed = () => {
-    const isOverCanvas = sketch.mouseX >= 0 && sketch.mouseX <= sketch.width && sketch.mouseY >= 0 && sketch.mouseY <= sketch.height;
-    if (!isOverCanvas) return;
+    if (!isMouseOverCanvas()) return;
 
     MOUSE_STATE.isDragging = true;
     MOUSE_STATE.lastX = sketch.mouseX;
@@ -507,13 +507,11 @@ new p5((sketch) => {
   sketch.mouseReleased = () => {
     MOUSE_STATE.isDragging = false;
   };
-
-  // Initial resize to ensure proper sizing.
-  sketch.windowResized();
 }, "canvas");
 
-/* -------------------------------------------------------------------------- */
-// Icon paths for the run button's play/pause states.
+// ---------------------------------------------------------------------------
+// Run / pause button
+// ---------------------------------------------------------------------------
 const PLAY_ICON_PATH =
   "M2.25 12c0-5.385 4.365-9.75 9.75-9.75s9.75 4.365 9.75 9.75-4.365 9.75-9.75 9.75S2.25 17.385 2.25 12Zm14.024-.983a1.125 1.125 0 0 1 0 1.966l-5.603 3.113A1.125 1.125 0 0 1 9 15.113V8.887c0-.857.921-1.4 1.671-.983l5.603 3.113Z";
 const PAUSE_ICON_PATH =
@@ -521,44 +519,37 @@ const PAUSE_ICON_PATH =
 
 function setRunButtonState(paused) {
   const button = document.getElementById("run-button");
-  if (!button) return;
-  button.querySelector("svg path")?.setAttribute("d", paused ? PLAY_ICON_PATH : PAUSE_ICON_PATH);
-  const label = button.querySelector("span");
-  if (label) label.textContent = paused ? "Run" : "Pause";
+  button.querySelector("svg path").setAttribute("d", paused ? PLAY_ICON_PATH : PAUSE_ICON_PATH);
+  button.querySelector("span").textContent = paused ? "Run" : "Pause";
 }
 
-// Set up the run button as a play/pause toggle for continuous tile updating.
-document.getElementById("run-button")?.addEventListener("click", () => {
-  if (!window.editor) return;
+/** Resume generation, starting a fresh run (and dropping cached tiles) if the code or seed changed. */
+function startRun() {
+  const userInput = editor.getValue();
+  const worldSeed = getWorldSeed();
 
-  if (isPaused) {
-    const parsedSeed = parseInt(document.getElementById("worldSeedInput")?.value ?? "0", 10);
-    const worldSeed = Number.isFinite(parsedSeed) ? parsedSeed : 0;
-    const codeEditorText = window.editor.getValue();
-
-    const paramsChanged =
-      !currentRunParams || currentRunParams.userInput !== codeEditorText || currentRunParams.worldSeed !== worldSeed;
-
-    if (paramsChanged) {
-      // Code or seed changed, so any cached tiles are stale.
-      TILE_CACHE.clear();
-      currentRunParams = { userInput: codeEditorText, worldSeed };
-      SKETCH_CONTENT.text = "";
-      CAMERA.needsCentering = true;
-    }
-
-    isPaused = false;
-  } else {
-    isPaused = true;
+  if (!currentRunParams || currentRunParams.userInput !== userInput || currentRunParams.worldSeed !== worldSeed) {
+    TILE_CACHE.clear();
+    currentRunParams = { userInput, worldSeed };
+    SKETCH_CONTENT.text = "";
+    CAMERA.needsCentering = true;
   }
+
+  isPaused = false;
+}
+
+document.getElementById("run-button").addEventListener("click", () => {
+  if (isPaused) startRun();
+  else isPaused = true;
 
   setRunButtonState(isPaused);
 });
 
-// Add Shift+Enter keyboard shortcut to run the code.
+// Shift+Enter runs the code.
 document.addEventListener("keydown", (event) => {
   if (event.shiftKey && event.key === "Enter") {
-    document.getElementById("run-button")?.click();
+    document.getElementById("run-button").click();
     event.preventDefault();
   }
 });
+

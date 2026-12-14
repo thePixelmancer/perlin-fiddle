@@ -1,181 +1,99 @@
-document.addEventListener("DOMContentLoaded", () => {
-  const tabsContainer = document.getElementById("tabs");
-  const tabButtons = document.querySelectorAll(".tab-button");
-  const codeInput = document.getElementById("code-input");
-  const documentation = document.getElementById("documentation");
+import { editor } from "./codemirror-setup.js";
+import { copyWithFeedback } from "./utils.js";
 
-  // Initialize with Molang Editor active
-  codeInput.classList.remove("hidden");
-  documentation.classList.add("hidden");
+// Listed explicitly because GitHub Pages cannot serve directory listings.
+const EXAMPLE_FIDDLES = [
+  "damascus.js",
+  "hex_grid.js",
+  "lunar_surface.js",
+  "minecraft_world.js",
+  "mountain_slopes.js",
+  "ridges.js",
+  "scattered_islands.js",
+  "shaded_mountain.js",
+  "terrain.js",
+  "voronoi.js",
+];
 
-  tabsContainer.addEventListener("click", async (e) => {
-    const clickedTab = e.target.closest(".tab-button");
-    if (!clickedTab) return;
+const ACTIVE_TAB_CLASSES = ["text-cyan-400", "border-cyan-400"];
+const INACTIVE_TAB_CLASSES = ["text-gray-400", "border-transparent"];
 
-    // Update tab button styles
-    tabButtons.forEach((btn) => {
-      if (btn === clickedTab) {
-        btn.classList.add("text-cyan-400", "border-cyan-400");
-        btn.classList.remove("text-gray-400", "border-transparent");
-      } else {
-        btn.classList.remove("text-cyan-400", "border-cyan-400");
-        btn.classList.add("text-gray-400", "border-transparent");
-      }
-    });
+// ---------------------------------------------------------------------------
+// Tabs
+// ---------------------------------------------------------------------------
+const codeInput = document.getElementById("code-input");
+const documentation = document.getElementById("documentation");
+const tabPanels = { editor: codeInput, documentation };
+let documentationLoaded = false;
 
-    // Toggle sections based on which tab was clicked
-    if (clickedTab.textContent.trim() === "Molang Editor") {
-      codeInput.classList.remove("hidden");
-      documentation.classList.add("hidden");
-    } else if (clickedTab.textContent.trim() === "Documentation") {
-      codeInput.classList.add("hidden");
-      documentation.classList.remove("hidden");
+async function loadDocumentation() {
+  try {
+    const response = await fetch("./documentation.html");
+    if (!response.ok) throw new Error(response.statusText);
 
-      // Fetch documentation HTML if not already loaded
-      if (documentation.innerHTML.trim() === "") {
-        try {
-          const response = await fetch("./documentation.html");
-          if (response.ok) {
-            const html = await response.text();
-            // Extract the body content (everything inside the body tags)
-            const parser = new DOMParser();
-            const doc = parser.parseFromString(html, "text/html");
-            const bodyContent = doc.body.innerHTML;
-            documentation.innerHTML = bodyContent;
-          }
-        } catch (error) {
-          console.error("Error loading documentation:", error);
-          documentation.innerHTML = "<p class='p-6 text-red-400'>Error loading documentation.</p>";
-        }
-      }
-    }
-  });
+    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    documentation.innerHTML = doc.body.innerHTML;
+    documentationLoaded = true;
+  } catch (error) {
+    console.error("Error loading documentation:", error);
+    documentation.innerHTML = "<p class='p-6 text-red-400'>Error loading documentation.</p>";
+  }
+}
 
-  // Automatically populate example dropdown
-  async function populateExamples() {
-    const exampleSelect = document.getElementById("exampleSelect");
-    if (!exampleSelect) return;
-
-    try {
-      // Hardcoded list of available fiddles for GitHub Pages compatibility
-      // This avoids relying on directory listings which don't work on GitHub Pages
-      const availableFiddles = [
-        "damascus.js",
-        "hex_grid.js",
-        "lunar_surface.js",
-        "minecraft_world.js",
-        "mountain_slopes.js",
-        "ridges.js",
-        "scattered_islands.js",
-        "shaded_mountain.js",
-        "terrain.js",
-        "voronoi.js"
-      ];
-
-      // Clear existing options except the first one
-      exampleSelect.innerHTML = '<option value="">Load Example...</option>';
-
-      // Sort examples alphabetically
-      availableFiddles.sort();
-
-      // Add each example to the dropdown
-      for (const example of availableFiddles) {
-        try {
-          const response = await fetch(`./fiddles/${example}`);
-          if (response.ok) {
-            // Create a readable name from filename
-            const displayName = example
-              .replace(".js", "")
-              .replace(/_/g, " ")
-              .replace(/\b\w/g, (l) => l.toUpperCase());
-
-            const option = document.createElement("option");
-            option.value = example;
-            option.textContent = displayName;
-            exampleSelect.appendChild(option);
-          }
-        } catch (err) {
-          // Skip files that don't exist or can't be loaded
-          console.log(`Skipping ${example}: ${err.message}`);
-        }
-      }
-    } catch (error) {
-      console.error("Error populating examples:", error);
-    }
+function selectTab(tabName) {
+  for (const button of document.querySelectorAll(".tab-button")) {
+    const isActive = button.dataset.tab === tabName;
+    button.classList.add(...(isActive ? ACTIVE_TAB_CLASSES : INACTIVE_TAB_CLASSES));
+    button.classList.remove(...(isActive ? INACTIVE_TAB_CLASSES : ACTIVE_TAB_CLASSES));
   }
 
-  // Populate examples when DOM is loaded
-  populateExamples();
-});
-
-// Set up the copy molang button
-document.getElementById("copy-molang-button")?.addEventListener("click", () => {
-  if (window.editor) {
-    const codeText = window.editor.getValue();
-
-    // Use the modern Clipboard API
-    navigator.clipboard
-      .writeText(codeText)
-      .then(() => {
-        // Show feedback to user
-        const button = document.getElementById("copy-molang-button");
-        const originalText = button.querySelector("span").textContent;
-        button.querySelector("span").textContent = "Copied!";
-        button.classList.add("bg-green-600");
-
-        // Reset button text and color after 2 seconds
-        setTimeout(() => {
-          button.querySelector("span").textContent = originalText;
-          button.classList.remove("bg-green-600");
-        }, 2000);
-      })
-      .catch((err) => {
-        console.error("Failed to copy text: ", err);
-        // Show error feedback to user
-        const button = document.getElementById("copy-molang-button");
-        const originalText = button.querySelector("span").textContent;
-        button.querySelector("span").textContent = "Copy Failed";
-
-        // Reset button text after 2 seconds
-        setTimeout(() => {
-          button.querySelector("span").textContent = originalText;
-        }, 2000);
-      });
+  for (const [name, panel] of Object.entries(tabPanels)) {
+    panel.classList.toggle("hidden", name !== tabName);
   }
+
+  if (tabName === "documentation" && !documentationLoaded) loadDocumentation();
+}
+
+document.getElementById("tabs").addEventListener("click", (event) => {
+  const tabButton = event.target.closest(".tab-button");
+  if (tabButton) selectTab(tabButton.dataset.tab);
 });
 
-// Set up example loading
-document.getElementById("exampleSelect")?.addEventListener("change", async (event) => {
-  const selectedExample = event.target.value;
+// ---------------------------------------------------------------------------
+// Examples
+// ---------------------------------------------------------------------------
+const exampleSelect = document.getElementById("exampleSelect");
 
-  if (!selectedExample) return; // No example selected
+function toDisplayName(fileName) {
+  return fileName
+    .replace(".js", "")
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+for (const fileName of EXAMPLE_FIDDLES) {
+  exampleSelect.add(new Option(toDisplayName(fileName), fileName));
+}
+
+exampleSelect.addEventListener("change", async () => {
+  const fileName = exampleSelect.value;
+  if (!fileName) return;
 
   try {
-    const response = await fetch(`./fiddles/${selectedExample}`);
-    if (!response.ok) {
-      throw new Error(`Failed to load example: ${response.statusText}`);
-    }
-
-    const exampleCode = await response.text();
-
-    // Load the example code into the editor
-    if (window.editor) {
-      window.editor.setValue(exampleCode);
-      console.log(`Loaded example: ${selectedExample}`);
-    }
+    const response = await fetch(`./fiddles/${fileName}`);
+    if (!response.ok) throw new Error(response.statusText);
+    editor.setValue(await response.text());
   } catch (error) {
     console.error("Error loading example:", error);
-    // Show error feedback to user
-    const select = document.getElementById("exampleSelect");
-    const originalValue = select.value;
-    select.value = ""; // Reset to default option
-
-    // You could add a toast notification here if you have one
     alert(`Failed to load example: ${error.message}`);
+  } finally {
+    exampleSelect.value = "";
   }
+});
 
-  // Reset the select to default option after loading
-  setTimeout(() => {
-    event.target.value = "";
-  }, 100);
+// ---------------------------------------------------------------------------
+// Copy code
+// ---------------------------------------------------------------------------
+document.getElementById("copy-molang-button").addEventListener("click", (event) => {
+  copyWithFeedback(event.currentTarget, editor.getValue());
 });

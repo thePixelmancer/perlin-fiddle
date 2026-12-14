@@ -3,8 +3,6 @@
 @import "tailwindcss/preflight.css" layer(base);
 @import "tailwindcss/utilities.css" layer(utilities);
 
-@import "./ore_ui/ore_ui.css" layer(components);
-
 /* Webkit scrollbar styles */
 ::-webkit-scrollbar {
   @apply w-2 bg-gray-900;
@@ -20,7 +18,4 @@
 }
 .site-footer a {
   @apply text-cyan-400 hover:text-cyan-300 underline;
-}
-.site-footer .links {
-  @apply flex gap-4 justify-center mt-2;
 }

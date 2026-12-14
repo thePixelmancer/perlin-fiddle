@@ -1,6 +1,10 @@
-// Define custom hints for autocomplete
+import { copyWithFeedback, getWorldSeed, parseWorldSeed } from "./utils.js";
+
+// CodeMirror is loaded globally from the CDN scripts in index.html.
+
+// Autocomplete hints for the sandbox API
 const customHints = [
-  { text: "q.noise(worldx, worldz)", displayText: "q.noise(worldx, worldz) - 2D perlin noise" },
+  { text: "q.noise(v.originx, v.originz)", displayText: "q.noise(x, z) - 2D simplex noise" },
   { text: "math.random(min,max)", displayText: "math.random(min, max) - Random number between min and max" },
   { text: "math.random_integer(min,max)", displayText: "math.random_integer(min, max) - Random integer between min and max" },
   { text: "math.lerp(start, stop, t)", displayText: "math.lerp(start, stop, 0 to 1) - Linear interpolation" },
@@ -34,33 +38,26 @@ const customHints = [
   { text: "return", displayText: "return - Value to display per pixel" },
 ];
 
-// Custom hint function
-CodeMirror.registerHelper("hint", "customHint", function (editor) {
-  const cursor = editor.getCursor();
-  const token = editor.getTokenAt(cursor);
-  const start = token.start;
-  const end = cursor.ch;
-  const line = cursor.line;
-  const currentWord = token.string.trim();
+CodeMirror.registerHelper("hint", "customHint", (cm) => {
+  const cursor = cm.getCursor();
+  const token = cm.getTokenAt(cursor);
+  const currentWord = token.string.trim().toLowerCase();
 
-  // Filter hints based on current word
-  const filteredHints = customHints.filter((hint) => hint.text.toLowerCase().includes(currentWord.toLowerCase()));
+  const filteredHints = customHints.filter((hint) => hint.text.toLowerCase().includes(currentWord));
 
   return {
     list: filteredHints.length > 0 ? filteredHints : customHints,
-    from: CodeMirror.Pos(line, start),
-    to: CodeMirror.Pos(line, end),
+    from: CodeMirror.Pos(cursor.line, token.start),
+    to: CodeMirror.Pos(cursor.line, cursor.ch),
   };
 });
 
 // Combine JavaScript and custom hints
-CodeMirror.registerHelper("hint", "javascriptCustom", function (editor, options) {
-  const jsHints = CodeMirror.hint.javascript(editor, options);
-  const customHintsResult = CodeMirror.hint.customHint(editor, options);
+CodeMirror.registerHelper("hint", "javascriptCustom", (cm, options) => {
+  const jsHints = CodeMirror.hint.javascript(cm, options);
+  const customHintsResult = CodeMirror.hint.customHint(cm, options);
 
-  if (!jsHints && !customHintsResult) return null;
   if (!jsHints) return customHintsResult;
-  if (!customHintsResult) return jsHints;
 
   return {
     list: jsHints.list.concat(customHintsResult.list),
@@ -88,90 +85,65 @@ return v.noise > 0
       b: 1.0 + 0.0 * -v.noise 
     };`;
 
-// localStorage functions for code persistence
+const STORAGE_KEY = "perlin-fiddle-code";
+
 function getSavedCode() {
   try {
-    return localStorage.getItem('perlin-fiddle-code');
-  } catch (e) {
-    console.warn('Failed to load saved code:', e);
+    return localStorage.getItem(STORAGE_KEY);
+  } catch (error) {
+    console.warn("Failed to load saved code:", error);
     return null;
   }
 }
 
 function saveCode(code) {
   try {
-    localStorage.setItem('perlin-fiddle-code', code);
-  } catch (e) {
-    console.warn('Failed to save code:', e);
+    localStorage.setItem(STORAGE_KEY, code);
+  } catch (error) {
+    console.warn("Failed to save code:", error);
   }
 }
 
-// Share functionality
 function generateShareLink(code, worldSeed) {
-  // Compress the code using base64 encoding
-  const encodedCode = btoa(encodeURIComponent(code));
-  const baseUrl = window.location.origin + window.location.pathname;
-  const params = new URLSearchParams();
-  params.set("code", encodedCode);
-  params.set("seed", String(worldSeed));
-  return `${baseUrl}?${params.toString()}`;
-}
-
-function copyShareLink() {
-  const currentCode = editor.getValue();
-  const worldSeedInput = document.getElementById("worldSeedInput");
-  const parsedSeed = parseInt(worldSeedInput?.value ?? "0", 10);
-  const worldSeed = Number.isFinite(parsedSeed) ? parsedSeed : 0;
-  const shareLink = generateShareLink(currentCode, worldSeed);
-  
-  // Copy to clipboard
-  navigator.clipboard.writeText(shareLink).then(() => {
-    // Show feedback (you could add a toast notification here)
-    console.log('Share link copied to clipboard!');
-    
-    // Optional: Visual feedback on the button
-    const shareButton = document.getElementById('share-button');
-    const originalText = shareButton.querySelector('span').textContent;
-    shareButton.querySelector('span').textContent = 'Copied!';
-    shareButton.classList.add('bg-green-600');
-    
-    setTimeout(() => {
-      shareButton.querySelector('span').textContent = originalText;
-      shareButton.classList.remove('bg-green-600');
-    }, 2000);
-  }).catch(err => {
-    console.error('Failed to copy share link:', err);
-    // Fallback for older browsers
-    const textArea = document.createElement('textarea');
-    textArea.value = shareLink;
-    document.body.appendChild(textArea);
-    textArea.select();
-    document.execCommand('copy');
-    document.body.removeChild(textArea);
-  });
+  const params = new URLSearchParams({ code: btoa(encodeURIComponent(code)), seed: String(worldSeed) });
+  return `${window.location.origin}${window.location.pathname}?${params}`;
 }
 
 function loadShareStateFromURL() {
-  const urlParams = new URLSearchParams(window.location.search);
-  const encodedCode = urlParams.get('code');
-  const seedParam = urlParams.get('seed');
-  const parsedSeed = seedParam !== null ? parseInt(seedParam, 10) : null;
-  const worldSeed = Number.isFinite(parsedSeed) ? parsedSeed : null;
+  const params = new URLSearchParams(window.location.search);
+  const encodedCode = params.get("code");
+  const seedParam = params.get("seed");
+
   let code = null;
-  
   if (encodedCode) {
     try {
       code = decodeURIComponent(atob(encodedCode));
-    } catch (e) {
-      console.error('Failed to decode code from URL:', e);
+    } catch (error) {
+      console.error("Failed to decode code from URL:", error);
     }
   }
 
-  return { code, worldSeed };
+  return { code, worldSeed: seedParam !== null ? parseWorldSeed(seedParam) : null };
 }
 
-// Initialize CodeMirror with Tailwind color scheme
-const editor = CodeMirror(document.getElementById("code-input"), {
+/** Initial editor content, in priority order: shared link, saved code, default code. */
+function loadInitialCode() {
+  const { code, worldSeed } = loadShareStateFromURL();
+
+  if (worldSeed !== null) {
+    const worldSeedInput = document.getElementById("worldSeedInput");
+    if (worldSeedInput) worldSeedInput.value = String(worldSeed);
+  }
+
+  if (code !== null || worldSeed !== null) {
+    // Drop the share parameters so a refresh falls back to the saved code.
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
+
+  return code ?? getSavedCode() ?? defaultCode;
+}
+
+export const editor = CodeMirror(document.getElementById("code-input"), {
   mode: "javascript",
   theme: "material-darker",
   lineNumbers: true,
@@ -181,37 +153,9 @@ const editor = CodeMirror(document.getElementById("code-input"), {
   indentUnit: 2,
   tabSize: 2,
   styleActiveLine: true,
-  value: (() => {
-    // Priority: 1. URL shared code, 2. localStorage saved code, 3. default code
-    const shareState = loadShareStateFromURL();
-    const hasSharedState = shareState.code !== null || shareState.worldSeed !== null;
-
-    if (shareState.worldSeed !== null) {
-      const worldSeedInput = document.getElementById("worldSeedInput");
-      if (worldSeedInput) {
-        worldSeedInput.value = String(shareState.worldSeed);
-      }
-    }
-
-    if (shareState.code !== null) {
-      console.log('Code loaded from share link');
-    }
-
-    if (hasSharedState) {
-      // Clean up the URL to remove share parameters
-      const cleanUrl = window.location.origin + window.location.pathname;
-      window.history.replaceState({}, document.title, cleanUrl);
-    }
-
-    return shareState.code ?? getSavedCode() ?? defaultCode;
-  })(),
+  value: loadInitialCode(),
   extraKeys: {
-    "Ctrl-Space": function (cm) {
-      cm.showHint({
-        hint: CodeMirror.hint.customHint,
-        completeSingle: false,
-      });
-    },
+    "Ctrl-Space": (cm) => cm.showHint({ hint: CodeMirror.hint.customHint, completeSingle: false }),
   },
   hintOptions: {
     hint: CodeMirror.hint.javascriptCustom,
@@ -219,21 +163,13 @@ const editor = CodeMirror(document.getElementById("code-input"), {
   },
 });
 
-// Make editor resize with its container
-function resizeEditor() {
-  editor.setSize(null, "100%");
-}
+const resizeEditor = () => editor.setSize(null, "100%");
 window.addEventListener("resize", resizeEditor);
 resizeEditor();
 
-// Auto-save code when editor content changes
-editor.on('change', (instance, change) => {
-  const currentCode = instance.getValue();
-  saveCode(currentCode);
+editor.on("change", () => saveCode(editor.getValue()));
+
+document.getElementById("share-button")?.addEventListener("click", (event) => {
+  const shareLink = generateShareLink(editor.getValue(), getWorldSeed());
+  copyWithFeedback(event.currentTarget, shareLink);
 });
-
-// Set up share button event listener
-document.getElementById('share-button')?.addEventListener('click', copyShareLink);
-
-// Expose editor to global scope for other scripts
-window.editor = editor;

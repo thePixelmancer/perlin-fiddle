@@ -1,28 +1,26 @@
 {
-  "name": "p5js-project",
-  "version": "1.0.0",
-  "description": "A simple p5.js project",
-  "main": "index.html",
+  "name": "perlin-fiddle",
+  "version": "2.0.0",
+  "description": "Interactive noise and procedural generation editor for Minecraft creators",
   "scripts": {
     "start": "npx http-server -c-1 -o",
     "dev": "npx live-server --open=index.html",
+    "build": "npx @tailwindcss/cli -i ./src/styles.css -o ./dist/styles.css",
     "watch": "npx @tailwindcss/cli -i ./src/styles.css -o ./dist/styles.css --watch"
   },
   "keywords": [
-    "p5js",
-    "creative-coding",
+    "perlin-noise",
+    "procedural-generation",
+    "minecraft",
     "javascript",
     "canvas"
   ],
   "author": "",
   "license": "MIT",
   "devDependencies": {
-    "http-server": "^14.1.1",
-    "live-server": "^1.2.2"
-  },
-  "dependencies": {
     "@tailwindcss/cli": "^4.1.11",
-    "tailwind-scrollbar": "^4.0.2",
+    "http-server": "^14.1.1",
+    "live-server": "^1.2.2",
     "tailwindcss": "^4.1.11"
   }
 }
