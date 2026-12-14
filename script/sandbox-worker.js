@@ -1,6 +1,6 @@
 // Runs in a dedicated Worker thread so heavy per-tile generation never blocks
 // the main UI thread (and thus never lags panning/zooming of the viewport).
-importScripts("https://cdn.jsdelivr.net/gh/josephg/noisejs@master/perlin.js");
+importScripts("./noise.js");
 
 // Security utilities - suppress noisy user console output inside the worker
 function createSecureEnvironment() {
@@ -77,14 +77,9 @@ function createMathLibrary() {
 function createQueryLibrary(worldSeed = 0) {
   const normalizedSeed = Number.isFinite(worldSeed) ? worldSeed : 0;
 
-  if (!self.noise) {
-    throw new Error("noisejs library is not loaded");
-  }
-
-  self.noise.seed(normalizedSeed);
-
   return {
-    noise: (x, y) => self.noise.simplex2(x, y),
+    seed: normalizedSeed,
+    noise: queryNoise,
   };
 }
 
