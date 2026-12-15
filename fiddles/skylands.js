@@ -93,16 +93,39 @@ function column() {
 function block() {
   // How many blocks below the surface this block is (0 = the surface block).
   v.layer = math.floor(v.top - v.originy);
-  return v.originy > v.top || v.originy < v.bottom ? null
-    : v.biome == 0 ? (v.is_beach
-      ? (v.layer == 0 ? "minecraft:sand" : v.layer < 4 ? "minecraft:sandstone" : "minecraft:stone")
-      : (v.layer == 0 ? "minecraft:grass_block" : v.layer < 4 ? "minecraft:dirt" : "minecraft:stone"))
-    : v.biome == 1 ? (v.layer == 0 ? "minecraft:podzol" : v.layer < 4 ? "minecraft:dirt" : "minecraft:stone")
-    : v.biome == 2 ? (v.layer < 4 ? "minecraft:netherrack" : "minecraft:basalt")
-    : v.biome == 3 ? (v.layer < 4 ? "minecraft:sand" : "minecraft:sandstone")
-    : v.biome == 4 ? (v.layer == 0 ? "minecraft:snow_block" : v.layer < 4 ? "minecraft:dirt" : "minecraft:stone")
-    : v.biome == 5 ? (v.layer == 0 ? "minecraft:mycelium" : v.layer < 4 ? "minecraft:dirt" : "minecraft:stone")
-    : v.biome == 6 ? "minecraft:end_stone"
-    : v.biome == 7 ? (v.layer == 0 ? "minecraft:red_sand" : v.layer < 4 ? "minecraft:terracotta" : "minecraft:stone")
-    : v.layer < 3 ? "minecraft:gravel" : "minecraft:stone";
+  if (v.originy > v.top || v.originy < v.bottom) {
+    return null;
+  } else if (v.biome == 0 && v.is_beach && v.layer == 0) {
+    return "minecraft:sand";
+  } else if (v.biome == 0 && v.is_beach && v.layer < 4) {
+    return "minecraft:sandstone";
+  } else if (v.biome == 0 && v.layer == 0) {
+    return "minecraft:grass_block";
+  } else if (v.biome == 1 && v.layer == 0) {
+    return "minecraft:podzol";
+  } else if (v.biome == 2 && v.layer < 4) {
+    return "minecraft:netherrack";
+  } else if (v.biome == 2) {
+    return "minecraft:basalt";
+  } else if (v.biome == 3 && v.layer < 4) {
+    return "minecraft:sand";
+  } else if (v.biome == 3) {
+    return "minecraft:sandstone";
+  } else if (v.biome == 4 && v.layer == 0) {
+    return "minecraft:snow_block";
+  } else if (v.biome == 5 && v.layer == 0) {
+    return "minecraft:mycelium";
+  } else if (v.biome == 6) {
+    return "minecraft:end_stone";
+  } else if (v.biome == 7 && v.layer == 0) {
+    return "minecraft:red_sand";
+  } else if (v.biome == 7 && v.layer < 4) {
+    return "minecraft:terracotta";
+  } else if (v.biome == 8 && v.layer < 3) {
+    return "minecraft:gravel";
+  } else if (v.biome <= 5 && v.layer < 4) {
+    return "minecraft:dirt";
+  } else {
+    return "minecraft:stone";
+  }
 }

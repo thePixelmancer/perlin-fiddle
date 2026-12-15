@@ -22,8 +22,8 @@ const CHUNK_SIZE = 16; // Must match CHUNK_SIZE in voxel-worker.js.
 const DEFAULT_Y_MIN = -64;
 const DEFAULT_Y_MAX = 319;
 const MAX_WORLD_HEIGHT = 1024;
-const DEFAULT_RENDER_DISTANCE = 512; // In blocks; chunks within this distance (rounded up to whole chunks) are generated.
-const MAX_RENDER_DISTANCE = 1024;
+const DEFAULT_RENDER_DISTANCE = 32; // In chunks.
+const MAX_RENDER_DISTANCE = 64; // In chunks.
 
 // Chunks farther than render distance + this margin (in chunks) from the camera
 // target are disposed. The margin stops chunks flickering in and out at the edge.
@@ -51,7 +51,7 @@ const VIEW_HINTS = {
 // State
 // ---------------------------------------------------------------------------
 const DEFAULT_GRID_Y = 64;
-const settings = { renderDistance: Math.ceil(DEFAULT_RENDER_DISTANCE / CHUNK_SIZE) }; // In chunks.
+const settings = { renderDistance: DEFAULT_RENDER_DISTANCE }; // In chunks.
 
 /** Parameters of the active generation run: { id, code, worldSeed, yMin, yMax }. */
 let currentRun = null;
@@ -709,9 +709,9 @@ function bindSettingsInputs() {
   const ceilingPlane = document.getElementById("ceilingPlaneInput");
   const skyBackgroundInput = document.getElementById("skyBackgroundInput");
 
+  const readRenderDistance = () => Math.min(Math.max(readInt("renderDistanceInput", DEFAULT_RENDER_DISTANCE), 1), MAX_RENDER_DISTANCE);
   const syncRenderDistance = () => {
-    const blocks = Math.min(Math.max(readInt("renderDistanceInput", DEFAULT_RENDER_DISTANCE), CHUNK_SIZE), MAX_RENDER_DISTANCE);
-    settings.renderDistance = Math.ceil(blocks / CHUNK_SIZE);
+    settings.renderDistance = readRenderDistance();
   };
   const syncGridSize = () => {
     gridUniforms.uGridSize.value = Math.max(readInt("gridSizeInput", 16), 0);
@@ -729,7 +729,7 @@ function bindSettingsInputs() {
   renderDistance.addEventListener("input", syncRenderDistance);
   renderDistance.addEventListener("change", () => {
     syncRenderDistance();
-    renderDistance.value = Math.min(Math.max(readInt("renderDistanceInput", DEFAULT_RENDER_DISTANCE), CHUNK_SIZE), MAX_RENDER_DISTANCE);
+    renderDistance.value = readRenderDistance();
   });
   gridSize.addEventListener("input", syncGridSize);
   gridY.addEventListener("input", syncGridY);
