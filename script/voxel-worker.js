@@ -1,7 +1,7 @@
 // Runs in a dedicated Worker thread so heavy per-chunk generation never blocks
-// the main UI thread. For each chunk request it evaluates the user script once
-// per block, then builds a face-culled, ambient-occluded mesh from the result.
-importScripts("./noise.js");
+// the main UI thread. For each chunk request it runs the user's setup() once, column() once per X/Z column and
+// block() once per block in it, then builds a face-culled, ambient-occluded mesh.
+importScripts("./noise.js", "./blocks.js");
 
 // Silence user console output; it would otherwise flood the devtools console once per block.
 self.console = { log() {}, error() {}, warn() {}, info() {} };
@@ -61,112 +61,128 @@ const MATH_LIBRARY = Object.freeze({
   ln: Math.log,
 });
 
-/**
- * q.noise is 2D, so scripts that shape terrain from (x, z) alone call it with
- * identical arguments for every Y in a column. Results are remembered per call
- * *position* within one block evaluation and reused when the arguments match, so
- * those repeated calls are skipped. Arguments are always compared, so scripts
- * whose call sequence varies between blocks still get correct values.
- */
-function createCachedNoise(noise) {
-  const cachedX = [];
-  const cachedZ = [];
-  const cachedResult = [];
-  let callIndex = 0;
-
-  const cachedNoise = (x, z) => {
-    const i = callIndex++;
-    if (cachedX[i] === x && cachedZ[i] === z) return cachedResult[i];
-    cachedX[i] = x;
-    cachedZ[i] = z;
-    return (cachedResult[i] = noise(x, z));
-  };
-  cachedNoise.startBlock = () => {
-    callIndex = 0;
-  };
-  return cachedNoise;
-}
-
-function createQueryLibrary(worldSeed, noise) {
+function createQueryLibrary(worldSeed) {
   return Object.freeze({
     seed: Number.isFinite(worldSeed) ? worldSeed : 0,
-    noise,
+    noise: queryNoise,
   });
 }
 
-// User code receives block coordinates as `v.originx`/`v.originy`/`v.originz` (or `variable`),
-// plus the `math` and `query` (`q`) libraries. Returning nothing leaves the block as air.
-function createUserFunction(userInput) {
-  return new Function(
-    "x",
-    "y",
-    "z",
-    "math",
-    "query",
-    `
-      const variable = {
-        originx: x,
-        originy: y,
-        originz: z,
-        worldx: x,
-        worldy: y,
-        worldz: z,
-      };
-      const v = variable;
+/**
+ * The user's code declares setup(), column() and block(). They see the shared variable object as `v`
+ * (or `variable`), plus the `math` and `query` (`q`) libraries. Their `v` is rebound with bind():
+ * setup() runs once on a base object, then every column gets a copy of it with v.originx/v.originz
+ * set, and column() and block() run on that copy (block() with v.originy set as well).
+ * Code without any of the three functions is treated as the body of block().
+ */
+function compileScript(source) {
+  const build = (body) =>
+    new Function(
+      "math",
+      "query",
+      `
+      let v = null;
+      let variable = null;
       const q = query;
 
-      ${userInput}
+      ${body}
 
-      return null;
+      return {
+        setup: typeof setup === "function" ? setup : null,
+        column: typeof column === "function" ? column : null,
+        block: typeof block === "function" ? block : null,
+        bind: (object) => {
+          v = variable = object;
+        },
+      };
     `
-  );
+    );
+
+  try {
+    const hasFunctions = /\bfunction\s+(setup|column|block)\s*\(/.test(source);
+    return build(hasFunctions ? source : `function block() {\n${source}\n}`);
+  } catch (error) {
+    throw new Error(`Script: ${error.message}`);
+  }
 }
 
 const toByte = (channel) => Math.round(Math.max(0, Math.min(1, channel || 0)) * 255);
 
 /**
- * Convert a script result to a packed block: 0 is air, anything else is
- * 0xFF000000 | rgb (the alpha bit keeps pure black distinct from air).
- * Falsy results (null, undefined, false, 0, NaN, "") are air. An object with an r, g or b
- * property is a color in 0-1; any other truthy result is solid white.
+ * Blocks are packed as alpha << 24 | r << 16 | g << 8 | b, where alpha is the opacity (1-255).
+ * It is never 0, so even pure black stays distinct from air (0).
+ */
+const packBlock = (r, g, b, opacity = 1) => ((Math.max(1, toByte(opacity)) << 24) | (r << 16) | (g << 8) | b) >>> 0;
+const isOpaque = (block) => block >>> 24 === 255;
+
+/** A face is drawn unless it is hidden by an opaque neighbor, or by an identical transparent one (water inside water). */
+const isFaceVisible = (block, neighbor) => neighbor === 0 || (!isOpaque(neighbor) && (isOpaque(block) || block !== neighbor));
+
+/**
+ * Convert a script result to a packed block, 0 being air.
+ * - Falsy results (null, undefined, false, 0, NaN, "") are air.
+ * - A string is a block name from blocks.js ("minecraft:stone"); "minecraft:air" is air.
+ * - An object with an r, g or b property is a color in 0-1.
+ * - Anything else truthy (including unknown block names) is solid white.
  */
 function toBlock(result) {
   if (!result) return 0;
 
-  let r = 1,
-    g = 1,
-    b = 1;
-  if (typeof result === "object" && ("r" in result || "g" in result || "b" in result)) {
-    r = result.r;
-    g = result.g;
-    b = result.b;
+  if (typeof result === "string") {
+    const name = normalizeBlockName(result);
+    if (AIR_BLOCKS.has(name)) return 0;
+
+    const entry = BLOCKS[name];
+    if (entry) return packBlock(entry.color[0], entry.color[1], entry.color[2], entry.opacity);
+    return packBlock(255, 255, 255);
   }
 
-  return (0xff000000 | (toByte(r) << 16) | (toByte(g) << 8) | toByte(b)) >>> 0;
+  if (typeof result === "object" && ("r" in result || "g" in result || "b" in result)) {
+    return packBlock(toByte(result.r), toByte(result.g), toByte(result.b));
+  }
+
+  return packBlock(255, 255, 255);
 }
 
 // Padded block grid: one extra layer on every side so face culling and ambient
 // occlusion at chunk edges see the neighboring blocks. Y is the fastest-varying axis.
 const PAD_XZ = CHUNK_SIZE + 2;
 
-function generateBlocks(userInput, worldSeed, chunkX, chunkZ, yMin, height) {
-  const noise = createCachedNoise(queryNoise);
-  const query = createQueryLibrary(worldSeed, noise);
-  const userFunction = createUserFunction(userInput);
+function generateBlocks(source, worldSeed, chunkX, chunkZ, yMin, height) {
+  const query = createQueryLibrary(worldSeed);
+  const script = compileScript(source)(MATH_LIBRARY, query);
 
   const padY = height + 2;
   const blocks = new Uint32Array(PAD_XZ * PAD_XZ * padY);
 
-  for (let px = 0; px < PAD_XZ; px++) {
-    const worldX = chunkX * CHUNK_SIZE + px - 1;
-    for (let pz = 0; pz < PAD_XZ; pz++) {
-      const worldZ = chunkZ * CHUNK_SIZE + pz - 1;
-      const columnStart = (px * PAD_XZ + pz) * padY + 1;
-      for (let y = 0; y < height; y++) {
-        noise.startBlock();
-        blocks[columnStart + y] = toBlock(userFunction(worldX, yMin + y, worldZ, MATH_LIBRARY, query));
+  let stage = "Setup";
+  try {
+    const base = {};
+    script.bind(base);
+    script.setup?.();
+
+    for (let px = 0; px < PAD_XZ; px++) {
+      const worldX = chunkX * CHUNK_SIZE + px - 1;
+      for (let pz = 0; pz < PAD_XZ; pz++) {
+        const worldZ = chunkZ * CHUNK_SIZE + pz - 1;
+        const v = Object.assign({}, base, { originx: worldX, originz: worldZ, worldx: worldX, worldz: worldZ });
+        script.bind(v);
+
+        stage = "Column";
+        // Only an explicit `return false` skips the column; no return value generates it.
+        if (script.column && script.column() === false) continue;
+        if (!script.block) continue;
+
+        stage = "Block";
+        const columnStart = (px * PAD_XZ + pz) * padY + 1;
+        for (let y = 0; y < height; y++) {
+          v.originy = v.worldy = yMin + y;
+          blocks[columnStart + y] = toBlock(script.block());
+        }
       }
     }
+  } catch (error) {
+    throw new Error(`${stage}: ${error.message}`);
   }
 
   return blocks;
@@ -215,35 +231,50 @@ function buildFaceTable(padY) {
   }));
 }
 
+/** Growable geometry arrays for one mesh. Opaque meshes store RGB vertex colors, transparent ones RGBA. */
+class MeshBuffer {
+  constructor(colorSize) {
+    this.colorSize = colorSize;
+    this.positions = new Float32Array(3 * 4 * 256);
+    this.colors = new Uint8Array(colorSize * 4 * 256);
+    this.faceColors = new Uint8Array(3 * 256); // Unshaded block color per quad, used by the hover inspector.
+    this.indices = new Uint32Array(6 * 256);
+    this.vertexCount = 0;
+    this.indexCount = 0;
+  }
+
+  /** Make room for one more quad. */
+  reserve() {
+    if ((this.vertexCount + 4) * 3 > this.positions.length) {
+      this.positions = grow(this.positions, Float32Array);
+      this.colors = grow(this.colors, Uint8Array);
+      this.faceColors = grow(this.faceColors, Uint8Array);
+    }
+    if (this.indexCount + 6 > this.indices.length) this.indices = grow(this.indices, Uint32Array);
+  }
+
+  finish() {
+    return {
+      positions: this.positions.slice(0, this.vertexCount * 3),
+      colors: this.colors.slice(0, this.vertexCount * this.colorSize),
+      faceColors: this.faceColors.slice(0, (this.vertexCount / 4) * 3),
+      indices: this.indices.slice(0, this.indexCount),
+    };
+  }
+}
+
+function grow(array, ArrayType) {
+  const next = new ArrayType(array.length * 2);
+  next.set(array);
+  return next;
+}
+
 function buildMesh(blocks, height, yMin) {
   const padY = height + 2;
   const faces = buildFaceTable(padY);
 
-  let positions = new Float32Array(3 * 4 * 1024);
-  let colors = new Uint8Array(3 * 4 * 1024);
-  let faceColors = new Uint8Array(3 * 1024); // Unshaded block color per quad, used by the hover inspector.
-  let indices = new Uint32Array(6 * 1024);
-  let vertexCount = 0;
-  let indexCount = 0;
-
-  const growIfNeeded = () => {
-    if ((vertexCount + 4) * 3 > positions.length) {
-      const nextPositions = new Float32Array(positions.length * 2);
-      nextPositions.set(positions);
-      positions = nextPositions;
-      const nextColors = new Uint8Array(colors.length * 2);
-      nextColors.set(colors);
-      colors = nextColors;
-      const nextFaceColors = new Uint8Array(faceColors.length * 2);
-      nextFaceColors.set(faceColors);
-      faceColors = nextFaceColors;
-    }
-    if (indexCount + 6 > indices.length) {
-      const nextIndices = new Uint32Array(indices.length * 2);
-      nextIndices.set(indices);
-      indices = nextIndices;
-    }
-  };
+  const solid = new MeshBuffer(3);
+  const transparent = new MeshBuffer(4);
 
   const ao = new Array(4);
 
@@ -258,18 +289,21 @@ function buildMesh(blocks, height, yMin) {
         const red = (block >>> 16) & 255;
         const green = (block >>> 8) & 255;
         const blue = block & 255;
+        const buffer = isOpaque(block) ? solid : transparent;
+        const colorSize = buffer.colorSize;
 
         for (const face of faces) {
           const neighbor = index + face.neighborOffset;
-          if (blocks[neighbor] !== 0) continue;
+          if (!isFaceVisible(block, blocks[neighbor])) continue;
 
-          growIfNeeded();
+          buffer.reserve();
+          const { positions, colors, faceColors, indices, vertexCount, indexCount } = buffer;
 
           for (let c = 0; c < 4; c++) {
             const corner = face.corners[c];
-            const side1 = blocks[index + corner.side1] !== 0 ? 1 : 0;
-            const side2 = blocks[index + corner.side2] !== 0 ? 1 : 0;
-            const diagonal = blocks[index + corner.diagonal] !== 0 ? 1 : 0;
+            const side1 = isOpaque(blocks[index + corner.side1]) ? 1 : 0;
+            const side2 = isOpaque(blocks[index + corner.side2]) ? 1 : 0;
+            const diagonal = isOpaque(blocks[index + corner.diagonal]) ? 1 : 0;
             const level = side1 && side2 ? 0 : 3 - (side1 + side2 + diagonal);
             ao[c] = level;
 
@@ -278,9 +312,12 @@ function buildMesh(blocks, height, yMin) {
             positions[o] = x - 1 + corner.vertex[0];
             positions[o + 1] = yMin + py - 1 + corner.vertex[1];
             positions[o + 2] = z - 1 + corner.vertex[2];
-            colors[o] = red * brightness;
-            colors[o + 1] = green * brightness;
-            colors[o + 2] = blue * brightness;
+
+            const co = (vertexCount + c) * colorSize;
+            colors[co] = red * brightness;
+            colors[co + 1] = green * brightness;
+            colors[co + 2] = blue * brightness;
+            if (colorSize === 4) colors[co + 3] = block >>> 24;
           }
 
           // Split the quad along the diagonal with the smaller AO difference to avoid shading seams.
@@ -294,19 +331,14 @@ function buildMesh(blocks, height, yMin) {
           } else {
             indices.set([v0 + 1, v0 + 2, v0 + 3, v0 + 1, v0 + 3, v0], indexCount);
           }
-          vertexCount += 4;
-          indexCount += 6;
+          buffer.vertexCount += 4;
+          buffer.indexCount += 6;
         }
       }
     }
   }
 
-  return {
-    positions: positions.slice(0, vertexCount * 3),
-    colors: colors.slice(0, vertexCount * 3),
-    faceColors: faceColors.slice(0, (vertexCount / 4) * 3),
-    indices: indices.slice(0, indexCount),
-  };
+  return { solid: solid.finish(), transparent: transparent.finish() };
 }
 
 // Side order of the edge data: +X, -X, +Z, -Z.
@@ -318,9 +350,9 @@ const EDGE_SIDES = [
 ];
 
 /**
- * Blocks on the chunk's four vertical sides that are solid and whose neighbor across the border is
- * solid too, so the mesher culled that face. The main thread builds a cross-section from this
- * only while the neighboring chunk isn't on screen. Layout: [side][along][y], 0 = no face.
+ * Blocks on the chunk's four vertical sides whose face the mesher culled because of the neighbor
+ * across the border. The main thread builds a cross-section from this only while the neighboring
+ * chunk isn't on screen. Layout: [side][along][y], 0 = no face.
  */
 function buildEdgeFaces(blocks, height) {
   const padY = height + 2;
@@ -335,7 +367,8 @@ function buildEdgeFaces(blocks, height) {
       const outStart = (sideIndex * CHUNK_SIZE + along) * height;
       for (let y = 0; y < height; y++) {
         const block = blocks[columnStart + y + 1];
-        if (block !== 0 && blocks[neighborStart + y + 1] !== 0) edges[outStart + y] = block;
+        const neighbor = blocks[neighborStart + y + 1];
+        if (block !== 0 && neighbor !== 0 && !isFaceVisible(block, neighbor)) edges[outStart + y] = block;
       }
     }
   });
@@ -344,19 +377,41 @@ function buildEdgeFaces(blocks, height) {
 }
 
 self.onmessage = (event) => {
-  const { runId, userInput, worldSeed = 0, chunkX, chunkZ, yMin, yMax } = event.data;
+  const { runId, code = "", worldSeed = 0, chunkX, chunkZ, yMin, yMax } = event.data;
 
   try {
     const startTime = performance.now();
     const height = yMax - yMin + 1;
-    const blocks = generateBlocks(userInput, worldSeed, chunkX, chunkZ, yMin, height);
-    const { positions, colors, faceColors, indices } = buildMesh(blocks, height, yMin);
-
+    const blocks = generateBlocks(code, worldSeed, chunkX, chunkZ, yMin, height);
+    const { solid, transparent } = buildMesh(blocks, height, yMin);
     const edges = buildEdgeFaces(blocks, height);
 
     self.postMessage(
-      { type: "chunk", runId, chunkX, chunkZ, positions, colors, faceColors, indices, edges, elapsed: performance.now() - startTime },
-      [positions.buffer, colors.buffer, faceColors.buffer, indices.buffer, edges.buffer]
+      {
+        type: "chunk",
+        runId,
+        chunkX,
+        chunkZ,
+        positions: solid.positions,
+        colors: solid.colors,
+        faceColors: solid.faceColors,
+        indices: solid.indices,
+        transparentPositions: transparent.positions,
+        transparentColors: transparent.colors,
+        transparentIndices: transparent.indices,
+        edges,
+        elapsed: performance.now() - startTime,
+      },
+      [
+        solid.positions.buffer,
+        solid.colors.buffer,
+        solid.faceColors.buffer,
+        solid.indices.buffer,
+        transparent.positions.buffer,
+        transparent.colors.buffer,
+        transparent.indices.buffer,
+        edges.buffer,
+      ]
     );
   } catch (error) {
     self.postMessage({ type: "error", runId, chunkX, chunkZ, message: `Error: ${error.message}` });

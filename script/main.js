@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { editor } from "./codemirror-setup.js";
+import { getScript } from "./codemirror-setup.js";
 import ChunkWorkerPool from "./chunk-worker-pool.js";
 import { getWorldSeed } from "./utils.js";
 
@@ -22,8 +22,8 @@ const CHUNK_SIZE = 16; // Must match CHUNK_SIZE in voxel-worker.js.
 const DEFAULT_Y_MIN = -64;
 const DEFAULT_Y_MAX = 319;
 const MAX_WORLD_HEIGHT = 1024;
-const DEFAULT_RENDER_DISTANCE = 4;
-const MAX_RENDER_DISTANCE = 24;
+const DEFAULT_RENDER_DISTANCE = 128; // In blocks; chunks within this distance (rounded up to whole chunks) are generated.
+const MAX_RENDER_DISTANCE = 384;
 
 // Chunks farther than render distance + this margin (in chunks) from the camera
 // target are disposed. The margin stops chunks flickering in and out at the edge.
@@ -51,9 +51,9 @@ const VIEW_HINTS = {
 // State
 // ---------------------------------------------------------------------------
 const DEFAULT_GRID_Y = 64;
-const settings = { renderDistance: DEFAULT_RENDER_DISTANCE };
+const settings = { renderDistance: Math.ceil(DEFAULT_RENDER_DISTANCE / CHUNK_SIZE) }; // In chunks.
 
-/** Parameters of the active generation run: { id, userInput, worldSeed, yMin, yMax }. */
+/** Parameters of the active generation run: { id, code, worldSeed, yMin, yMax }. */
 let currentRun = null;
 let runCounter = 0;
 // While paused, existing chunks stay on screen but no new ones are requested.
@@ -96,8 +96,7 @@ const gridUniforms = {
   uGridColor: { value: new THREE.Color(0xffffff) },
 };
 
-const chunkMaterial = new THREE.MeshBasicMaterial({ vertexColors: true });
-chunkMaterial.onBeforeCompile = (shader) => {
+const addGridToShader = (shader) => {
   Object.assign(shader.uniforms, gridUniforms);
 
   shader.vertexShader = shader.vertexShader
@@ -130,6 +129,12 @@ uniform vec3 uGridColor;`
 #include <opaque_fragment>`
     );
 };
+
+const chunkMaterial = new THREE.MeshBasicMaterial({ vertexColors: true });
+// Transparent blocks (water) carry per-vertex alpha and must not hide what is behind them.
+const transparentMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
+chunkMaterial.onBeforeCompile = addGridToShader;
+transparentMaterial.onBeforeCompile = addGridToShader;
 
 const perspectiveCamera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 10000);
 const orthographicCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, -10000, 10000);
@@ -262,7 +267,13 @@ chunkPool.onChunk = (data) => {
   entry.status = "ready";
   entry.edges = data.edges;
   entry.height = currentRun.yMax - currentRun.yMin + 1;
-  if (data.indices.length > 0) entry.mesh = createChunkMesh(data);
+  if (data.indices.length > 0) {
+    entry.mesh = createChunkMesh(entry, data.positions, data.colors, 3, data.indices, chunkMaterial);
+    entry.mesh.userData.faceColors = data.faceColors; // Kept off the geometry so it isn't uploaded to the GPU.
+  }
+  if (data.transparentIndices.length > 0) {
+    entry.transparentMesh = createChunkMesh(entry, data.transparentPositions, data.transparentColors, 4, data.transparentIndices, transparentMaterial);
+  }
 
   generationStats.chunksBuilt++;
   generationStats.totalMs += data.elapsed;
@@ -283,33 +294,36 @@ chunkPool.onError = (data) => {
   statusEl.classList.add("text-red-400");
 };
 
-function createChunkMesh({ chunkX, chunkZ, positions, colors, faceColors, indices }) {
+/** Add a chunk-positioned mesh to the scene. `colorSize` is 3 for RGB vertex colors, 4 for RGBA. */
+function createChunkMesh(entry, positions, colors, colorSize, indices, material) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3, true));
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, colorSize, true));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeBoundingSphere();
   geometry.computeBoundingBox();
 
-  const mesh = new THREE.Mesh(geometry, chunkMaterial);
-  mesh.userData.faceColors = faceColors; // Kept off the geometry so it isn't uploaded to the GPU.
-  mesh.position.set(chunkX * CHUNK_SIZE, 0, chunkZ * CHUNK_SIZE);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.position.set(entry.cx * CHUNK_SIZE, 0, entry.cz * CHUNK_SIZE);
   mesh.updateMatrix();
   mesh.matrixAutoUpdate = false;
   scene.add(mesh);
   return mesh;
 }
 
+function disposeMesh(mesh) {
+  scene.remove(mesh);
+  mesh.geometry.dispose();
+}
+
 function disposeChunk(entry) {
-  if (entry.mesh) {
-    scene.remove(entry.mesh);
-    entry.mesh.geometry.dispose();
-    entry.mesh = null;
+  for (const key of ["mesh", "transparentMesh"]) {
+    if (!entry[key]) continue;
+    disposeMesh(entry[key]);
+    entry[key] = null;
   }
   for (let side = 0; side < entry.caps.length; side++) {
-    if (!entry.caps[side]) continue;
-    scene.remove(entry.caps[side]);
-    entry.caps[side].geometry.dispose();
+    entry.caps[side]?.forEach(disposeMesh);
     entry.caps[side] = null;
   }
 }
@@ -329,27 +343,38 @@ const CAP_CORNERS = [
   [0, 1],
 ];
 
-function createCapMesh(entry, sideIndex) {
+/** Build the cross-section of one chunk side: an opaque mesh and a transparent one, each only if it has quads. */
+function createCapMeshes(entry, sideIndex) {
   const { edges, height } = entry;
   const { axis, sign, u, v, shade } = CAP_SIDES[sideIndex];
   const alongAxis = axis === 0 ? 2 : 0;
   const sideStart = sideIndex * CHUNK_SIZE * height;
 
-  let quadCount = 0;
-  for (let i = 0; i < CHUNK_SIZE * height; i++) if (edges[sideStart + i] !== 0) quadCount++;
-  if (quadCount === 0) return null;
+  const parts = [
+    { colorSize: 3, material: chunkMaterial, quads: 0, positions: null, colors: null, indices: null },
+    { colorSize: 4, material: transparentMaterial, quads: 0, positions: null, colors: null, indices: null },
+  ];
+  const partOf = (block) => parts[block >>> 24 === 255 ? 0 : 1];
 
-  const positions = new Float32Array(quadCount * 12);
-  const colors = new Uint8Array(quadCount * 12);
-  const indices = new Uint32Array(quadCount * 6);
+  for (let i = 0; i < CHUNK_SIZE * height; i++) {
+    const block = edges[sideStart + i];
+    if (block !== 0) partOf(block).quads++;
+  }
+  for (const part of parts) {
+    part.positions = new Float32Array(part.quads * 12);
+    part.colors = new Uint8Array(part.quads * 4 * part.colorSize);
+    part.indices = new Uint32Array(part.quads * 6);
+    part.quads = 0;
+  }
+
   const base = [0, 0, 0];
-  let quad = 0;
-
   for (let along = 0; along < CHUNK_SIZE; along++) {
     for (let y = 0; y < height; y++) {
       const block = edges[sideStart + along * height + y];
       if (block === 0) continue;
 
+      const part = partOf(block);
+      const quad = part.quads++;
       base[alongAxis] = along;
       base[1] = currentRun.yMin + y;
       for (let c = 0; c < 4; c++) {
@@ -358,31 +383,24 @@ function createCapMesh(entry, sideIndex) {
         point[axis] = sign > 0 ? CHUNK_SIZE : 0;
         point[u] = base[u] + CAP_CORNERS[c][0];
         point[v] = base[v] + CAP_CORNERS[c][1];
-        positions[o] = point[0];
-        positions[o + 1] = point[1];
-        positions[o + 2] = point[2];
-        colors[o] = ((block >>> 16) & 255) * shade;
-        colors[o + 1] = ((block >>> 8) & 255) * shade;
-        colors[o + 2] = (block & 255) * shade;
+        part.positions[o] = point[0];
+        part.positions[o + 1] = point[1];
+        part.positions[o + 2] = point[2];
+
+        const co = (quad * 4 + c) * part.colorSize;
+        part.colors[co] = ((block >>> 16) & 255) * shade;
+        part.colors[co + 1] = ((block >>> 8) & 255) * shade;
+        part.colors[co + 2] = (block & 255) * shade;
+        if (part.colorSize === 4) part.colors[co + 3] = block >>> 24;
       }
       const v0 = quad * 4;
-      indices.set([v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3], quad * 6);
-      quad++;
+      part.indices.set([v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3], quad * 6);
     }
   }
 
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3, true));
-  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-  geometry.computeBoundingSphere();
-
-  const mesh = new THREE.Mesh(geometry, chunkMaterial);
-  mesh.position.set(entry.cx * CHUNK_SIZE, 0, entry.cz * CHUNK_SIZE);
-  mesh.updateMatrix();
-  mesh.matrixAutoUpdate = false;
-  scene.add(mesh);
-  return mesh;
+  return parts
+    .filter((part) => part.quads > 0)
+    .map((part) => createChunkMesh(entry, part.positions, part.colors, part.colorSize, part.indices, part.material));
 }
 
 /** Show a chunk's cross-section on every side whose neighbor chunk isn't ready, building it on first use. */
@@ -392,11 +410,8 @@ function updateCaps(entry) {
   for (let side = 0; side < CAP_SIDES.length; side++) {
     const neighbor = chunks.get(chunkKey(entry.cx + CAP_SIDES[side].dx, entry.cz + CAP_SIDES[side].dz));
     const needed = !neighbor || neighbor.status !== "ready";
-    if (needed && entry.caps[side] === null && !entry.capsBuilt[side]) {
-      entry.caps[side] = createCapMesh(entry, side);
-      entry.capsBuilt[side] = true;
-    }
-    if (entry.caps[side]) entry.caps[side].visible = needed;
+    if (needed && entry.caps[side] === null) entry.caps[side] = createCapMeshes(entry, side);
+    entry.caps[side]?.forEach((mesh) => (mesh.visible = needed));
   }
 }
 
@@ -441,24 +456,81 @@ function updateChunks() {
     for (let cx = centerChunkX - radius; cx <= centerChunkX + radius; cx++) {
       if (chunks.has(chunkKey(cx, cz))) continue;
       const distance = (cx * CHUNK_SIZE + CHUNK_SIZE / 2 - centerX) ** 2 + (cz * CHUNK_SIZE + CHUNK_SIZE / 2 - centerZ) ** 2;
-      if (distance <= (radius + 0.5) ** 2 * CHUNK_SIZE ** 2) missing.push({ cx, cz, distance });
+      missing.push({ cx, cz, distance });
     }
   }
   missing.sort((a, b) => a.distance - b.distance);
 
   for (const { cx, cz } of missing.slice(0, slots)) {
     const key = chunkKey(cx, cz);
-    chunks.set(key, { cx, cz, status: "pending", mesh: null, edges: null, height: 0, caps: [null, null, null, null], capsBuilt: [false, false, false, false] });
+    chunks.set(key, { cx, cz, status: "pending", mesh: null, transparentMesh: null, edges: null, height: 0, caps: [null, null, null, null] });
     inFlight.add(key);
     chunkPool.requestChunk({
       runId: currentRun.id,
-      userInput: currentRun.userInput,
+      code: currentRun.code,
       worldSeed: currentRun.worldSeed,
       chunkX: cx,
       chunkZ: cz,
       yMin: currentRun.yMin,
       yMax: currentRun.yMax,
     });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// World bounds - faint gridded planes at the bottom (Min Y) and top (Max Y + 1) of the world,
+// following the camera target so they always cover the loaded area.
+// ---------------------------------------------------------------------------
+function createBoundaryPlane(rgb) {
+  const tileSize = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = tileSize;
+  const context = canvas.getContext("2d");
+  context.fillStyle = `rgba(${rgb}, 0.07)`;
+  context.fillRect(0, 0, tileSize, tileSize);
+  context.strokeStyle = `rgba(${rgb}, 0.5)`;
+  context.lineWidth = 3;
+  context.strokeRect(0, 0, tileSize, tileSize);
+
+  // One texture tile is one chunk, so the lines sit on chunk borders.
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 8;
+
+  const material = new THREE.MeshBasicMaterial({
+    map: texture,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), material);
+  mesh.renderOrder = 1;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  return mesh;
+}
+
+const bottomPlane = createBoundaryPlane("255, 90, 90");
+const topPlane = createBoundaryPlane("90, 200, 255");
+
+// The loaded area is the square of chunks within `renderDistance` chunks of the center chunk,
+// so the planes span exactly that square.
+function updateBoundaryPlanes() {
+  const { yMin, yMax } = currentRun ?? readYRange();
+  const size = (2 * settings.renderDistance + 1) * CHUNK_SIZE;
+  const x = (Math.floor(controls.target.x / CHUNK_SIZE) + 0.5) * CHUNK_SIZE;
+  const z = (Math.floor(controls.target.z / CHUNK_SIZE) + 0.5) * CHUNK_SIZE;
+
+  for (const [plane, y] of [
+    [bottomPlane, yMin],
+    [topPlane, yMax + 1],
+  ]) {
+    plane.position.set(x, y, z);
+    plane.scale.set(size, 1, size);
+    plane.material.map.repeat.set(size / CHUNK_SIZE, size / CHUNK_SIZE);
   }
 }
 
@@ -576,7 +648,8 @@ function bindSettingsInputs() {
   const gridColor = document.getElementById("gridColorInput");
 
   const syncRenderDistance = () => {
-    settings.renderDistance = Math.min(Math.max(readInt("renderDistanceInput", DEFAULT_RENDER_DISTANCE), 1), MAX_RENDER_DISTANCE);
+    const blocks = Math.min(Math.max(readInt("renderDistanceInput", DEFAULT_RENDER_DISTANCE), CHUNK_SIZE), MAX_RENDER_DISTANCE);
+    settings.renderDistance = Math.ceil(blocks / CHUNK_SIZE);
   };
   const syncGridSize = () => {
     gridUniforms.uGridSize.value = Math.max(readInt("gridSizeInput", 16), 0);
@@ -616,6 +689,7 @@ function readYRange() {
 function frame() {
   controls.update();
   updateChunks();
+  updateBoundaryPlanes();
   updateInfo();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -647,20 +721,20 @@ function setRunButtonState(paused) {
 
 /** Resume generation, starting a fresh run (and dropping cached chunks) if the code, seed or Y range changed. */
 function startRun() {
-  const userInput = editor.getValue();
+  const code = getScript();
   const worldSeed = getWorldSeed();
   const { yMin, yMax } = readYRange();
 
   const isNewRun =
     !currentRun ||
-    currentRun.userInput !== userInput ||
+    currentRun.code !== code ||
     currentRun.worldSeed !== worldSeed ||
     currentRun.yMin !== yMin ||
     currentRun.yMax !== yMax;
 
   if (isNewRun) {
     clearChunks();
-    currentRun = { id: ++runCounter, userInput, worldSeed, yMin, yMax };
+    currentRun = { id: ++runCounter, code, worldSeed, yMin, yMax };
     statusEl.textContent = "";
     statusEl.classList.remove("text-red-400");
   }

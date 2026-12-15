@@ -33,9 +33,15 @@ const customHints = [
   { text: "math.die_roll_integer(num, low, high)", displayText: "math.die_roll_integer(num, low, high) - Average of num random integer rolls" },
   { text: "math.hermite_blend(value)", displayText: "math.hermite_blend(0 to 1) - Smooth step interpolation" },
   { text: "math.ln(value)", displayText: "math.ln(value) - Natural logarithm" },
-  { text: "v.originx", displayText: "originx - Block X position" },
-  { text: "v.originy", displayText: "originy - Block Y position (up)" },
-  { text: "v.originz", displayText: "originz - Block Z position" },
+  { text: "v.originx", displayText: "originx - Column/block X position" },
+  { text: "v.originy", displayText: "originy - Block Y position (up), block() only" },
+  { text: "v.originz", displayText: "originz - Column/block Z position" },
+  { text: "return false;", displayText: "return false - Skip this column (in column())" },
+  { text: "function setup() {\n  \n}", displayText: "function setup() - Runs once, set constants on v" },
+  { text: "function column() {\n  \n}", displayText: "function column() - Runs once per X/Z column" },
+  { text: "function block() {\n  \n}", displayText: "function block() - Runs for every block, returns the block" },
+  { text: 'return "minecraft:stone";', displayText: 'return "minecraft:stone" - Block by name (see script/blocks.js)' },
+  { text: '"minecraft:water"', displayText: "minecraft:water - Transparent water block" },
   { text: "return null;", displayText: "return null - Air (any falsy value is air)" },
   { text: "return", displayText: "return - { r, g, b } color, any other truthy value is solid white, falsy is air" },
 ];
@@ -69,75 +75,118 @@ CodeMirror.registerHelper("hint", "javascriptCustom", (cm, options) => {
 });
 
 // Default starting code
-const defaultCode = `// Voxel terrain: this script runs once for every block in the world.
-// v.originx, v.originy and v.originz are the block's position (Y is up).
-// Return a { r, g, b } color (0-1) for a solid block, or null for air.
-
-v.sea_level = 62;
-v.height = math.floor(
-  64 + q.noise(v.originx * 0.01, v.originz * 0.01) * 24
-     + q.noise(v.originx * 0.04, v.originz * 0.04) * 4
-);
-v.depth = v.height - v.originy; // blocks below the surface
-
-// Above the ground: water up to sea level, air otherwise.
-if (v.depth < 0) {
-  return v.originy <= v.sea_level ? { r: 0.2, g: 0.4, b: 0.85 } : null;
+const defaultCode = `// setup(): runs once before generation. Store constants on v and every column starts with a copy of them.
+function setup() {
+  v.sea_level = 62;
+  v.scale = 0.01;
 }
 
-// Per-block variation makes individual voxels easy to see.
-v.shade = 0.92 + 0.08 * q.noise(v.originx * 0.9 + v.originy * 7.3, v.originz * 0.9);
-
-if (v.depth === 0) {
-  return v.height <= v.sea_level + 1
-    ? { r: 0.85 * v.shade, g: 0.8 * v.shade, b: 0.55 * v.shade } // sand
-    : { r: 0.3 * v.shade, g: 0.65 * v.shade, b: 0.25 * v.shade }; // grass
+// column(): runs once for every X/Z column, before its blocks are generated.
+// v.originx and v.originz are the column's position. Do the X/Z-only work here
+// (noise, heights, biomes) and store it on v for block().
+// Return false to skip the column entirely.
+function column() {
+  v.height = math.floor(
+    64 + q.noise(v.originx * v.scale, v.originz * v.scale) * 24
+       + q.noise(v.originx * v.scale * 4, v.originz * v.scale * 4) * 4
+  );
 }
-if (v.depth < 4) return { r: 0.5 * v.shade, g: 0.35 * v.shade, b: 0.22 * v.shade }; // dirt
-return { r: 0.5 * v.shade, g: 0.5 * v.shade, b: 0.52 * v.shade }; // stone`;
 
-const STORAGE_KEY = "perlin-fiddle-code";
+// block(): runs for every block in the column, from the bottom of the world to the top.
+// v is shared with column(); v.originy is the block's height (Y is up).
+// Return a block name like "minecraft:stone" (see script/blocks.js), a { r, g, b } color (0-1)
+// for a custom colored block, any other truthy value for a white block, or a falsy value
+// (null, false...) for air.
+function block() {
+  v.depth = v.height - v.originy; // blocks below the surface
 
-function getSavedCode() {
+  // Above the ground: water up to sea level, air otherwise.
+  if (v.depth < 0) {
+    return v.originy <= v.sea_level ? "minecraft:water" : null;
+  }
+
+  // Per-block variation makes individual voxels easy to see.
+  v.shade = 0.92 + 0.08 * q.noise(v.originx * 0.9 + v.originy * 7.3, v.originz * 0.9);
+
+  if (v.depth === 0) {
+    return v.height <= v.sea_level + 1
+      ? { r: 0.85 * v.shade, g: 0.8 * v.shade, b: 0.55 * v.shade } // sand
+      : { r: 0.3 * v.shade, g: 0.65 * v.shade, b: 0.25 * v.shade }; // grass
+  }
+  if (v.depth < 4) return { r: 0.5 * v.shade, g: 0.35 * v.shade, b: 0.22 * v.shade }; // dirt
+  return { r: 0.5 * v.shade, g: 0.5 * v.shade, b: 0.52 * v.shade }; // stone
+}`;
+
+// Code saved before the setup/column/block functions was a column script and a block script,
+// each in its own editor and storage key. The block script kept the original key.
+const COLUMN_STORAGE_KEY = "perlin-fiddle-column-code";
+const BLOCK_STORAGE_KEY = "perlin-fiddle-code";
+const STORAGE_KEY = "perlin-fiddle-script";
+
+const indentLines = (code) =>
+  code
+    .split("\n")
+    .map((line) => (line ? `  ${line}` : line))
+    .join("\n");
+
+/** Turn the old two-script format into one script that declares column() and block(). */
+function combineLegacyScripts(columnCode, blockCode) {
+  const functions = [];
+  if (columnCode?.trim()) functions.push(`function column() {\n${indentLines(columnCode.trim())}\n}`);
+  functions.push(`function block() {\n${indentLines((blockCode ?? "").trim())}\n}`);
+  return functions.join("\n\n");
+}
+
+function getSaved(key) {
   try {
-    return localStorage.getItem(STORAGE_KEY);
+    return localStorage.getItem(key);
   } catch (error) {
     console.warn("Failed to load saved code:", error);
     return null;
   }
 }
 
-function saveCode(code) {
+function save(key, code) {
   try {
-    localStorage.setItem(STORAGE_KEY, code);
+    localStorage.setItem(key, code);
   } catch (error) {
     console.warn("Failed to save code:", error);
   }
 }
 
+const encodeCode = (code) => btoa(encodeURIComponent(code));
+
+function decodeCode(encoded) {
+  if (!encoded) return null;
+  try {
+    return decodeURIComponent(atob(encoded));
+  } catch (error) {
+    console.error("Failed to decode code from URL:", error);
+    return null;
+  }
+}
+
 function generateShareLink(code, worldSeed) {
-  const params = new URLSearchParams({ code: btoa(encodeURIComponent(code)), seed: String(worldSeed) });
+  const params = new URLSearchParams({ script: encodeCode(code), seed: String(worldSeed) });
   return `${window.location.origin}${window.location.pathname}?${params}`;
 }
 
 function loadShareStateFromURL() {
   const params = new URLSearchParams(window.location.search);
-  const encodedCode = params.get("code");
   const seedParam = params.get("seed");
+  const columnCode = decodeCode(params.get("column"));
+  const blockCode = decodeCode(params.get("code"));
 
-  let code = null;
-  if (encodedCode) {
-    try {
-      code = decodeURIComponent(atob(encodedCode));
-    } catch (error) {
-      console.error("Failed to decode code from URL:", error);
-    }
-  }
+  // Links from before the setup/column/block functions carry separate column and block scripts.
+  const legacyCode = columnCode !== null || blockCode !== null ? combineLegacyScripts(columnCode, blockCode) : null;
 
-  return { code, worldSeed: seedParam !== null ? parseWorldSeed(seedParam) : null };
+  return {
+    code: decodeCode(params.get("script")) ?? legacyCode,
+    worldSeed: seedParam !== null ? parseWorldSeed(seedParam) : null,
+  };
 }
 
-/** Initial editor content, in priority order: shared link, saved code, default code. */
+/** Initial editor content, in priority order: shared link, saved code, saved pre-function code, default code. */
 function loadInitialCode() {
   const { code, worldSeed } = loadShareStateFromURL();
 
@@ -151,10 +200,18 @@ function loadInitialCode() {
     window.history.replaceState({}, document.title, window.location.pathname);
   }
 
-  return code ?? getSavedCode() ?? defaultCode;
+  if (code !== null) return code;
+
+  const saved = getSaved(STORAGE_KEY);
+  if (saved !== null) return saved;
+
+  const savedBlock = getSaved(BLOCK_STORAGE_KEY);
+  if (savedBlock !== null) return combineLegacyScripts(getSaved(COLUMN_STORAGE_KEY), savedBlock);
+
+  return defaultCode;
 }
 
-export const editor = CodeMirror(document.getElementById("code-input"), {
+const editor = CodeMirror(document.getElementById("code-editor"), {
   mode: "javascript",
   theme: "material-darker",
   lineNumbers: true,
@@ -174,13 +231,20 @@ export const editor = CodeMirror(document.getElementById("code-input"), {
   },
 });
 
+editor.on("change", () => save(STORAGE_KEY, editor.getValue()));
+save(STORAGE_KEY, editor.getValue());
+
 const resizeEditor = () => editor.setSize(null, "100%");
 window.addEventListener("resize", resizeEditor);
 resizeEditor();
 
-editor.on("change", () => saveCode(editor.getValue()));
+export const getScript = () => editor.getValue();
+
+export const setScript = (code) => editor.setValue(code);
+
+/** The editor measures itself wrongly while hidden, so refresh it when its tab is shown. */
+export const refreshEditor = () => editor.refresh();
 
 document.getElementById("share-button")?.addEventListener("click", (event) => {
-  const shareLink = generateShareLink(editor.getValue(), getWorldSeed());
-  copyWithFeedback(event.currentTarget, shareLink);
+  copyWithFeedback(event.currentTarget, generateShareLink(getScript(), getWorldSeed()));
 });
