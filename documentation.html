@@ -43,7 +43,7 @@
         <h2 class="text-xl font-semibold text-cyan-300 mb-3">Your Code: Per-Block Function</h2>
         <p class="mb-4">
           Your code runs once for every block in the world. The system calls your function with the block's coordinates, and you return the block's
-          color, or nothing if the block is air.
+          color, or a falsy value if the block is air.
         </p>
         <div class="bg-gray-700 rounded p-4 mb-4">
           <p class="text-sm text-gray-300 mb-2"><strong>Parameters available:</strong></p>
@@ -61,18 +61,18 @@
         <p class="mb-4">Your function decides what each block is by what it returns:</p>
         <div class="bg-gray-700 rounded p-4 mb-4">
           <p class="text-sm text-gray-300 mb-2"><strong>Air (empty block):</strong></p>
-          <code class="block text-amber-300 mb-2">return null; // also: no return at all, undefined, or false</code>
+          <code class="block text-amber-300 mb-2">return null; // any falsy value: null, undefined, false, 0, or no return at all</code>
           <p class="text-xs text-gray-400">Only the faces of solid blocks that touch air are drawn</p>
         </div>
         <div class="bg-gray-700 rounded p-4 mb-4">
-          <p class="text-sm text-gray-300 mb-2"><strong>RGB Object (recommended):</strong></p>
+          <p class="text-sm text-gray-300 mb-2"><strong>RGB Object (colored block):</strong></p>
           <code class="block text-amber-300 mb-2">return { r: 0.5, g: 0.3, b: 0.8 };</code>
-          <p class="text-xs text-gray-400">Values should be between 0.0 and 1.0</p>
+          <p class="text-xs text-gray-400">Values should be between 0.0 and 1.0. Only explicit RGB objects are colored</p>
         </div>
         <div class="bg-gray-700 rounded p-4">
-          <p class="text-sm text-gray-300 mb-2"><strong>Grayscale Number:</strong></p>
-          <code class="block text-amber-300 mb-2">return 0.5; // grayscale value 0.0 (black) to 1.0 (white)</code>
-          <p class="text-xs text-gray-400">Automatically converts to a solid grayscale block</p>
+          <p class="text-sm text-gray-300 mb-2"><strong>Any other truthy value:</strong></p>
+          <code class="block text-amber-300 mb-2">return true; // also: 1, "solid", {}</code>
+          <p class="text-xs text-gray-400">Becomes a solid white block</p>
         </div>
       </section>
 

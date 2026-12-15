@@ -28,7 +28,6 @@ const MAX_RENDER_DISTANCE = 24;
 // Chunks farther than render distance + this margin (in chunks) from the camera
 // target are disposed. The margin stops chunks flickering in and out at the edge.
 const EVICTION_MARGIN = 2;
-const MAX_GRID_LINES_PER_AXIS = 300;
 
 const BACKGROUND_COLOR = 0x1f2737; // Tailwind bg-gray-800
 const FOV = 50;
@@ -52,7 +51,7 @@ const VIEW_HINTS = {
 // State
 // ---------------------------------------------------------------------------
 const DEFAULT_GRID_Y = 64;
-const settings = { renderDistance: DEFAULT_RENDER_DISTANCE, gridSize: 16, gridY: DEFAULT_GRID_Y };
+const settings = { renderDistance: DEFAULT_RENDER_DISTANCE };
 
 /** Parameters of the active generation run: { id, userInput, worldSeed, yMin, yMax }. */
 let currentRun = null;
@@ -87,7 +86,50 @@ canvasHost.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(BACKGROUND_COLOR);
 
+// Chunk-border style grid: instead of a separate plane, the terrain itself is tinted wherever it
+// crosses a grid plane (vertical planes every `gridSize` blocks in X/Z, horizontal ones every
+// `gridSize` blocks from `gridY`), like Minecraft's chunk border overlay.
+const GRID_LINE_OPACITY = 0.55;
+const gridUniforms = {
+  uGridSize: { value: 16 },
+  uGridY: { value: DEFAULT_GRID_Y },
+  uGridColor: { value: new THREE.Color(0xffffff) },
+};
+
 const chunkMaterial = new THREE.MeshBasicMaterial({ vertexColors: true });
+chunkMaterial.onBeforeCompile = (shader) => {
+  Object.assign(shader.uniforms, gridUniforms);
+
+  shader.vertexShader = shader.vertexShader
+    .replace("#include <common>", "#include <common>\nvarying vec3 vWorldPos;")
+    .replace("#include <project_vertex>", "#include <project_vertex>\nvWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      "#include <common>",
+      `#include <common>
+varying vec3 vWorldPos;
+uniform float uGridSize;
+uniform float uGridY;
+uniform vec3 uGridColor;`
+    )
+    .replace(
+      "#include <opaque_fragment>",
+      `if (uGridSize > 0.0) {
+  // Faces lying in a grid plane would be tinted entirely, so ignore the axis the face is perpendicular to.
+  vec3 faceNormal = abs(normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos))));
+  vec3 inPlane = 1.0 - step(0.9, faceNormal);
+  vec3 gridPos = (vWorldPos - vec3(0.0, uGridY, 0.0)) / uGridSize;
+  vec3 pixelSize = fwidth(gridPos);
+  vec3 distanceToLine = abs(fract(gridPos + 0.5) - 0.5);
+  vec3 line = (1.0 - smoothstep(vec3(0.0), pixelSize * 1.2, distanceToLine)) * inPlane;
+  // Fade lines out once they are denser than the screen can resolve.
+  line *= 1.0 - smoothstep(0.15, 0.35, pixelSize);
+  outgoingLight = mix(outgoingLight, uGridColor, max(max(line.x, line.y), line.z) * ${GRID_LINE_OPACITY.toFixed(2)});
+}
+#include <opaque_fragment>`
+    );
+};
 
 const perspectiveCamera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 10000);
 const orthographicCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, -10000, 10000);
@@ -218,6 +260,8 @@ chunkPool.onChunk = (data) => {
   if (!entry) return;
 
   entry.status = "ready";
+  entry.edges = data.edges;
+  entry.height = currentRun.yMax - currentRun.yMin + 1;
   if (data.indices.length > 0) entry.mesh = createChunkMesh(data);
 
   generationStats.chunksBuilt++;
@@ -257,10 +301,103 @@ function createChunkMesh({ chunkX, chunkZ, positions, colors, faceColors, indice
 }
 
 function disposeChunk(entry) {
-  if (!entry.mesh) return;
-  scene.remove(entry.mesh);
-  entry.mesh.geometry.dispose();
-  entry.mesh = null;
+  if (entry.mesh) {
+    scene.remove(entry.mesh);
+    entry.mesh.geometry.dispose();
+    entry.mesh = null;
+  }
+  for (let side = 0; side < entry.caps.length; side++) {
+    if (!entry.caps[side]) continue;
+    scene.remove(entry.caps[side]);
+    entry.caps[side].geometry.dispose();
+    entry.caps[side] = null;
+  }
+}
+
+// Cross-section caps: chunk sides whose neighbor isn't on screen get their blocks drawn so the
+// world looks solid at its edges. Order matches EDGE_SIDES in voxel-worker.js.
+const CAP_SIDES = [
+  { dx: 1, dz: 0, axis: 0, sign: 1, u: 1, v: 2, shade: 0.6 },
+  { dx: -1, dz: 0, axis: 0, sign: -1, u: 2, v: 1, shade: 0.6 },
+  { dx: 0, dz: 1, axis: 2, sign: 1, u: 0, v: 1, shade: 0.8 },
+  { dx: 0, dz: -1, axis: 2, sign: -1, u: 1, v: 0, shade: 0.8 },
+];
+const CAP_CORNERS = [
+  [0, 0],
+  [1, 0],
+  [1, 1],
+  [0, 1],
+];
+
+function createCapMesh(entry, sideIndex) {
+  const { edges, height } = entry;
+  const { axis, sign, u, v, shade } = CAP_SIDES[sideIndex];
+  const alongAxis = axis === 0 ? 2 : 0;
+  const sideStart = sideIndex * CHUNK_SIZE * height;
+
+  let quadCount = 0;
+  for (let i = 0; i < CHUNK_SIZE * height; i++) if (edges[sideStart + i] !== 0) quadCount++;
+  if (quadCount === 0) return null;
+
+  const positions = new Float32Array(quadCount * 12);
+  const colors = new Uint8Array(quadCount * 12);
+  const indices = new Uint32Array(quadCount * 6);
+  const base = [0, 0, 0];
+  let quad = 0;
+
+  for (let along = 0; along < CHUNK_SIZE; along++) {
+    for (let y = 0; y < height; y++) {
+      const block = edges[sideStart + along * height + y];
+      if (block === 0) continue;
+
+      base[alongAxis] = along;
+      base[1] = currentRun.yMin + y;
+      for (let c = 0; c < 4; c++) {
+        const o = (quad * 4 + c) * 3;
+        const point = [base[0], base[1], base[2]];
+        point[axis] = sign > 0 ? CHUNK_SIZE : 0;
+        point[u] = base[u] + CAP_CORNERS[c][0];
+        point[v] = base[v] + CAP_CORNERS[c][1];
+        positions[o] = point[0];
+        positions[o + 1] = point[1];
+        positions[o + 2] = point[2];
+        colors[o] = ((block >>> 16) & 255) * shade;
+        colors[o + 1] = ((block >>> 8) & 255) * shade;
+        colors[o + 2] = (block & 255) * shade;
+      }
+      const v0 = quad * 4;
+      indices.set([v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3], quad * 6);
+      quad++;
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3, true));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeBoundingSphere();
+
+  const mesh = new THREE.Mesh(geometry, chunkMaterial);
+  mesh.position.set(entry.cx * CHUNK_SIZE, 0, entry.cz * CHUNK_SIZE);
+  mesh.updateMatrix();
+  mesh.matrixAutoUpdate = false;
+  scene.add(mesh);
+  return mesh;
+}
+
+/** Show a chunk's cross-section on every side whose neighbor chunk isn't ready, building it on first use. */
+function updateCaps(entry) {
+  if (entry.status !== "ready") return;
+
+  for (let side = 0; side < CAP_SIDES.length; side++) {
+    const neighbor = chunks.get(chunkKey(entry.cx + CAP_SIDES[side].dx, entry.cz + CAP_SIDES[side].dz));
+    const needed = !neighbor || neighbor.status !== "ready";
+    if (needed && entry.caps[side] === null && !entry.capsBuilt[side]) {
+      entry.caps[side] = createCapMesh(entry, side);
+      entry.capsBuilt[side] = true;
+    }
+    if (entry.caps[side]) entry.caps[side].visible = needed;
+  }
 }
 
 function clearChunks() {
@@ -294,6 +431,7 @@ function updateChunks() {
       chunks.delete(key);
     }
   }
+  for (const entry of chunks.values()) updateCaps(entry);
 
   const slots = MAX_IN_FLIGHT - inFlight.size;
   if (isPaused || slots <= 0) return;
@@ -310,7 +448,7 @@ function updateChunks() {
 
   for (const { cx, cz } of missing.slice(0, slots)) {
     const key = chunkKey(cx, cz);
-    chunks.set(key, { cx, cz, status: "pending", mesh: null });
+    chunks.set(key, { cx, cz, status: "pending", mesh: null, edges: null, height: 0, caps: [null, null, null, null], capsBuilt: [false, false, false, false] });
     inFlight.add(key);
     chunkPool.requestChunk({
       runId: currentRun.id,
@@ -322,40 +460,6 @@ function updateChunks() {
       yMax: currentRun.yMax,
     });
   }
-}
-
-// ---------------------------------------------------------------------------
-// Grid overlay - a horizontal grid at a configurable height, following the camera target in X/Z.
-// ---------------------------------------------------------------------------
-const gridMaterial = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthTest: false });
-const grid = new THREE.LineSegments(new THREE.BufferGeometry(), gridMaterial);
-grid.renderOrder = 10;
-grid.frustumCulled = false;
-scene.add(grid);
-let gridBuiltFor = "";
-
-function updateGrid() {
-  const size = settings.gridSize;
-  grid.visible = size > 0;
-  if (!grid.visible) return;
-
-  const extent = settings.renderDistance * CHUNK_SIZE;
-  const halfLines = Math.min(Math.ceil(extent / size), MAX_GRID_LINES_PER_AXIS);
-  const builtFor = `${size}|${halfLines}`;
-  if (builtFor !== gridBuiltFor) {
-    const half = halfLines * size;
-    const points = [];
-    for (let i = -halfLines; i <= halfLines; i++) {
-      points.push(i * size, 0, -half, i * size, 0, half, -half, 0, i * size, half, 0, i * size);
-    }
-    grid.geometry.dispose();
-    grid.geometry = new THREE.BufferGeometry();
-    grid.geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
-    gridBuiltFor = builtFor;
-  }
-
-  // Snap to the grid spacing so lines stay fixed in the world while the target moves.
-  grid.position.set(Math.round(controls.target.x / size) * size, settings.gridY, Math.round(controls.target.z / size) * size);
 }
 
 // ---------------------------------------------------------------------------
@@ -475,12 +579,12 @@ function bindSettingsInputs() {
     settings.renderDistance = Math.min(Math.max(readInt("renderDistanceInput", DEFAULT_RENDER_DISTANCE), 1), MAX_RENDER_DISTANCE);
   };
   const syncGridSize = () => {
-    settings.gridSize = Math.max(readInt("gridSizeInput", 16), 0);
+    gridUniforms.uGridSize.value = Math.max(readInt("gridSizeInput", 16), 0);
   };
   const syncGridY = () => {
-    settings.gridY = readInt("gridYInput", DEFAULT_GRID_Y);
+    gridUniforms.uGridY.value = readInt("gridYInput", DEFAULT_GRID_Y);
   };
-  const syncGridColor = () => gridMaterial.color.set(gridColor.value);
+  const syncGridColor = () => gridUniforms.uGridColor.value.set(gridColor.value);
 
   renderDistance.addEventListener("input", syncRenderDistance);
   gridSize.addEventListener("input", syncGridSize);
@@ -512,7 +616,6 @@ function readYRange() {
 function frame() {
   controls.update();
   updateChunks();
-  updateGrid();
   updateInfo();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);

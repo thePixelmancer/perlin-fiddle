@@ -36,8 +36,8 @@ const customHints = [
   { text: "v.originx", displayText: "originx - Block X position" },
   { text: "v.originy", displayText: "originy - Block Y position (up)" },
   { text: "v.originz", displayText: "originz - Block Z position" },
-  { text: "return null;", displayText: "return null - Air (empty block)" },
-  { text: "return", displayText: "return - { r, g, b } color for a solid block, or null for air" },
+  { text: "return null;", displayText: "return null - Air (any falsy value is air)" },
+  { text: "return", displayText: "return - { r, g, b } color, any other truthy value is solid white, falsy is air" },
 ];
 
 CodeMirror.registerHelper("hint", "customHint", (cm) => {

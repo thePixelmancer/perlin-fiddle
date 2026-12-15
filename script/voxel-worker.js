@@ -127,21 +127,19 @@ const toByte = (channel) => Math.round(Math.max(0, Math.min(1, channel || 0)) * 
 /**
  * Convert a script result to a packed block: 0 is air, anything else is
  * 0xFF000000 | rgb (the alpha bit keeps pure black distinct from air).
- * null/undefined/false are air, a number is a gray level, an object is {r, g, b} in 0-1.
+ * Falsy results (null, undefined, false, 0, NaN, "") are air. An object with an r, g or b
+ * property is a color in 0-1; any other truthy result is solid white.
  */
 function toBlock(result) {
-  if (result === null || result === undefined || result === false) return 0;
+  if (!result) return 0;
 
-  let r = 0,
-    g = 0,
-    b = 0;
-  if (typeof result === "object") {
+  let r = 1,
+    g = 1,
+    b = 1;
+  if (typeof result === "object" && ("r" in result || "g" in result || "b" in result)) {
     r = result.r;
     g = result.g;
     b = result.b;
-  } else if (typeof result === "number") {
-    if (Number.isNaN(result)) return 0;
-    r = g = b = result;
   }
 
   return (0xff000000 | (toByte(r) << 16) | (toByte(g) << 8) | toByte(b)) >>> 0;
@@ -311,6 +309,40 @@ function buildMesh(blocks, height, yMin) {
   };
 }
 
+// Side order of the edge data: +X, -X, +Z, -Z.
+const EDGE_SIDES = [
+  { alongX: false, blockX: CHUNK_SIZE, neighborDx: 1, neighborDz: 0 },
+  { alongX: false, blockX: 1, neighborDx: -1, neighborDz: 0 },
+  { alongX: true, blockZ: CHUNK_SIZE, neighborDx: 0, neighborDz: 1 },
+  { alongX: true, blockZ: 1, neighborDx: 0, neighborDz: -1 },
+];
+
+/**
+ * Blocks on the chunk's four vertical sides that are solid and whose neighbor across the border is
+ * solid too, so the mesher culled that face. The main thread builds a cross-section from this
+ * only while the neighboring chunk isn't on screen. Layout: [side][along][y], 0 = no face.
+ */
+function buildEdgeFaces(blocks, height) {
+  const padY = height + 2;
+  const edges = new Uint32Array(4 * CHUNK_SIZE * height);
+
+  EDGE_SIDES.forEach((side, sideIndex) => {
+    for (let along = 0; along < CHUNK_SIZE; along++) {
+      const x = side.alongX ? along + 1 : side.blockX;
+      const z = side.alongX ? side.blockZ : along + 1;
+      const columnStart = (x * PAD_XZ + z) * padY;
+      const neighborStart = ((x + side.neighborDx) * PAD_XZ + z + side.neighborDz) * padY;
+      const outStart = (sideIndex * CHUNK_SIZE + along) * height;
+      for (let y = 0; y < height; y++) {
+        const block = blocks[columnStart + y + 1];
+        if (block !== 0 && blocks[neighborStart + y + 1] !== 0) edges[outStart + y] = block;
+      }
+    }
+  });
+
+  return edges;
+}
+
 self.onmessage = (event) => {
   const { runId, userInput, worldSeed = 0, chunkX, chunkZ, yMin, yMax } = event.data;
 
@@ -320,9 +352,11 @@ self.onmessage = (event) => {
     const blocks = generateBlocks(userInput, worldSeed, chunkX, chunkZ, yMin, height);
     const { positions, colors, faceColors, indices } = buildMesh(blocks, height, yMin);
 
+    const edges = buildEdgeFaces(blocks, height);
+
     self.postMessage(
-      { type: "chunk", runId, chunkX, chunkZ, positions, colors, faceColors, indices, elapsed: performance.now() - startTime },
-      [positions.buffer, colors.buffer, faceColors.buffer, indices.buffer]
+      { type: "chunk", runId, chunkX, chunkZ, positions, colors, faceColors, indices, edges, elapsed: performance.now() - startTime },
+      [positions.buffer, colors.buffer, faceColors.buffer, indices.buffer, edges.buffer]
     );
   } catch (error) {
     self.postMessage({ type: "error", runId, chunkX, chunkZ, message: `Error: ${error.message}` });
