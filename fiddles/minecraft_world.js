@@ -77,91 +77,19 @@ function column() {
 
 function block() {
   v.depth = v.height - v.originy; // blocks below the surface
-
-  // Above the ground: water up to sea level, air otherwise.
-  if (v.depth < 0) {
-    return v.originy <= v.sea_y ? "minecraft:water" : null;
-  }
-
-  // Below the surface: stone. Biome colors are only worked out for surface blocks.
-  if (v.depth > 0) {
-    return v.depth < 4 ? { r: 0.5, g: 0.4, b: 0.3 } : { r: 0.45, g: 0.45, b: 0.47 };
-  }
-
-  // Biome + terrain color assignment for the surface block.
-  if (v.elevation < v.sea_level + 0.015) {
-    // Seabed and beach/coast
-    return { r: 0.76, g: 0.71, b: 0.5 };
-  }
-
-  // Rivers on land (freeze in cold climates).
-  if (v.river_mask > 0.42 && v.elevation > v.sea_level) {
-    if (v.temp_eff < 0.3) {
-      return { r: 0.86, g: 0.95, b: 1.0 };
-    }
-    return { r: 0.12, g: 0.4, b: 0.76 };
-  }
-
-  // High mountains and alpine zones.
-  if (v.elevation > 0.87) {
-    if (v.temp_eff < 0.4) {
-      return { r: 0.97, g: 0.98, b: 1.0 };
-    }
-    return { r: 0.61, g: 0.56, b: 0.49 };
-  }
-
-  if (v.elevation > 0.76 && v.temp_eff < 0.38) {
-    return { r: 0.62, g: 0.67, b: 0.62 };
-  }
-
-  // Dry branch: desert, badlands, savanna.
-  if (v.hum_eff < 0.26) {
-    if (v.temp_eff > 0.66) {
-      // Desert
-      return { r: 0.92, g: 0.8, b: 0.45 };
-    }
-    if (v.rugged > 0.62) {
-      // Badlands style
-      return { r: 0.82, g: 0.42, b: 0.24 };
-    }
-    // Cool dry steppe
-    return { r: 0.67, g: 0.66, b: 0.5 };
-  }
-
-  // Temperate to tropical branch.
-  if (v.temp_eff < 0.22) {
-    // Snow biome (strong cold identity)
-    return { r: 0.9, g: 0.96, b: 1.0 };
-  }
-
-  if (v.temp_eff < 0.38) {
-    // Cold biomes: taiga/tundra with blue-cyan cast
-    if (v.hum_eff > 0.58) {
-      return { r: 0.64, g: 0.8, b: 0.76 };
-    }
-    return { r: 0.58, g: 0.72, b: 0.74 };
-  }
-
-  if (v.temp_eff < 0.58) {
-    // Plains/forest
-    if (v.hum_eff > 0.62) {
-      return { r: 0.24, g: 0.56, b: 0.22 };
-    }
-    return { r: 0.42, g: 0.7, b: 0.31 };
-  }
-
-  if (v.temp_eff < 0.76) {
-    // Warm forest/jungle edge
-    if (v.hum_eff > 0.72) {
-      return { r: 0.08, g: 0.48, b: 0.16 };
-    }
-    return { r: 0.44, g: 0.67, b: 0.22 };
-  }
-
-  // Hot climates: savanna to jungle.
-  if (v.hum_eff > 0.7) {
-    return { r: 0.06, g: 0.44, b: 0.14 };
-  }
-
-  return { r: 0.7, g: 0.69, b: 0.22 };
+  // Water and subsurface first, then surface colors selected by terrain and climate.
+  return v.depth < 0 ? (v.originy <= v.sea_y ? "minecraft:water" : null)
+    : v.depth > 0 ? (v.depth < 4 ? { r: 0.5, g: 0.4, b: 0.3 } : { r: 0.45, g: 0.45, b: 0.47 })
+    : v.elevation < v.sea_level + 0.015 ? { r: 0.76, g: 0.71, b: 0.5 }
+    : v.river_mask > 0.42 && v.elevation > v.sea_level
+      ? (v.temp_eff < 0.3 ? { r: 0.86, g: 0.95, b: 1.0 } : { r: 0.12, g: 0.4, b: 0.76 })
+    : v.elevation > 0.87 ? (v.temp_eff < 0.4 ? { r: 0.97, g: 0.98, b: 1.0 } : { r: 0.61, g: 0.56, b: 0.49 })
+    : v.elevation > 0.76 && v.temp_eff < 0.38 ? { r: 0.62, g: 0.67, b: 0.62 }
+    : v.hum_eff < 0.26 ? (v.temp_eff > 0.66 ? { r: 0.92, g: 0.8, b: 0.45 }
+      : v.rugged > 0.62 ? { r: 0.82, g: 0.42, b: 0.24 } : { r: 0.67, g: 0.66, b: 0.5 })
+    : v.temp_eff < 0.22 ? { r: 0.9, g: 0.96, b: 1.0 }
+    : v.temp_eff < 0.38 ? (v.hum_eff > 0.58 ? { r: 0.64, g: 0.8, b: 0.76 } : { r: 0.58, g: 0.72, b: 0.74 })
+    : v.temp_eff < 0.58 ? (v.hum_eff > 0.62 ? { r: 0.24, g: 0.56, b: 0.22 } : { r: 0.42, g: 0.7, b: 0.31 })
+    : v.temp_eff < 0.76 ? (v.hum_eff > 0.72 ? { r: 0.08, g: 0.48, b: 0.16 } : { r: 0.44, g: 0.67, b: 0.22 })
+    : v.hum_eff > 0.7 ? { r: 0.06, g: 0.44, b: 0.14 } : { r: 0.7, g: 0.69, b: 0.22 };
 }

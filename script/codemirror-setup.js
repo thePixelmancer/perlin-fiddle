@@ -33,11 +33,14 @@ const customHints = [
   { text: "math.die_roll_integer(num, low, high)", displayText: "math.die_roll_integer(num, low, high) - Average of num random integer rolls" },
   { text: "math.hermite_blend(value)", displayText: "math.hermite_blend(0 to 1) - Smooth step interpolation" },
   { text: "math.ln(value)", displayText: "math.ln(value) - Natural logarithm" },
-  { text: "v.originx", displayText: "originx - Column/block X position" },
+  { text: "v.chunkx", displayText: "chunkx - Chunk X index, available in chunk() and later" },
+  { text: "v.chunkz", displayText: "chunkz - Chunk Z index, available in chunk() and later" },
+  { text: "v.originx", displayText: "originx - Column/block X position (chunk corner in chunk())" },
   { text: "v.originy", displayText: "originy - Block Y position (up), block() only" },
-  { text: "v.originz", displayText: "originz - Column/block Z position" },
-  { text: "return false;", displayText: "return false - Skip this column (in column())" },
-  { text: "function setup() {\n  \n}", displayText: "function setup() - Runs once, set constants on v" },
+  { text: "v.originz", displayText: "originz - Column/block Z position (chunk corner in chunk())" },
+  { text: "return false;", displayText: "return false - Skip this chunk or column (in chunk() or column())" },
+  { text: "function setup() {\n  \n}", displayText: "function setup() - Runs once per chunk, set constants on v" },
+  { text: "function chunk() {\n  \n}", displayText: "function chunk() - Runs once per chunk, after setup()" },
   { text: "function column() {\n  \n}", displayText: "function column() - Runs once per X/Z column" },
   { text: "function block() {\n  \n}", displayText: "function block() - Runs for every block, returns the block" },
   { text: 'return "minecraft:stone";', displayText: 'return "minecraft:stone" - Block by name (see script/blocks.js)' },
@@ -241,6 +244,8 @@ resizeEditor();
 export const getScript = () => editor.getValue();
 
 export const setScript = (code) => editor.setValue(code);
+
+export const onScriptChange = (callback) => editor.on("change", callback);
 
 /** The editor measures itself wrongly while hidden, so refresh it when its tab is shown. */
 export const refreshEditor = () => editor.refresh();

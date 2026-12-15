@@ -3,19 +3,87 @@
 @import "tailwindcss/preflight.css" layer(base);
 @import "tailwindcss/utilities.css" layer(utilities);
 
-/* Webkit scrollbar styles */
+@theme {
+  --color-app-shell: #1b2127;
+  --color-app-surface: #232b32;
+  --color-app-raised: #2c363f;
+  --color-app-hover: #36424d;
+  --color-app-line: #36424c;
+  --color-app-line-strong: #4a5966;
+  --color-app-muted: #8c9aa7;
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex h-8 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-app-line bg-app-raised px-2.5 text-[13px] font-medium text-gray-100 transition-colors hover:border-app-line-strong hover:bg-app-hover active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40 sm:px-3;
+  }
+  .btn-primary {
+    @apply border-cyan-700 bg-cyan-600 text-white hover:border-cyan-400 hover:bg-cyan-500;
+  }
+  .btn-ghost {
+    @apply border-transparent bg-transparent text-[#b6c2cc] hover:border-transparent hover:bg-app-raised hover:text-white;
+  }
+  .toolbar-btn {
+    @apply inline-flex h-8 cursor-pointer select-none list-none items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-medium text-gray-300 transition-colors hover:bg-app-hover hover:text-white;
+  }
+  .view-button {
+    @apply h-7 cursor-pointer rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap text-gray-300 transition-colors hover:text-white;
+  }
+  .view-button.is-active {
+    @apply bg-cyan-600 text-white;
+  }
+  .menu-item {
+    @apply flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-gray-200 select-none hover:bg-app-raised;
+  }
+  .menu-item input {
+    @apply size-3.5 cursor-pointer accent-cyan-500;
+  }
+  .btn:focus-visible,
+  .toolbar-btn:focus-visible,
+  .tab-button:focus-visible,
+  #controls [data-view]:focus-visible {
+    @apply outline-2 outline-offset-1 outline-cyan-500;
+  }
+  .tab-button {
+    @apply -mb-px inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-t-md border border-b-0 border-transparent px-3 text-[13px] font-medium text-app-muted transition-colors hover:text-gray-200;
+  }
+  .tab-button.is-active {
+    @apply border-app-line bg-app-surface text-white shadow-[inset_0_2px_0_#06b6d4];
+  }
+  .field {
+    @apply flex flex-col gap-1 text-[13px] text-gray-300;
+  }
+  .field em {
+    @apply ml-1 text-[11px] not-italic text-app-muted;
+  }
+  .field input {
+    @apply h-8 w-full rounded-md border border-app-line bg-app-surface px-2 text-sm text-gray-100 transition-colors hover:border-app-line-strong focus:border-cyan-500 focus:outline-none focus:ring-3 focus:ring-cyan-500/20;
+  }
+  .field input[type="color"] {
+    @apply cursor-pointer p-1;
+  }
+}
+
 ::-webkit-scrollbar {
-  @apply w-2 bg-gray-900;
+  width: 10px;
+  height: 10px;
+  background: transparent;
 }
-
 ::-webkit-scrollbar-thumb {
-  @apply bg-gray-600 rounded-full;
+  @apply rounded-full border-2 border-transparent bg-[#3b4852] bg-clip-content hover:bg-[#4d5c68];
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
-/* Footer styles */
-.site-footer {
-  @apply bg-gray-900 text-gray-400 text-sm py-4 px-4 border-t border-gray-800;
+#pause-button[data-state="running"] .icon-resume,
+#pause-button[data-state="paused"] .icon-pause {
+  display: none;
 }
-.site-footer a {
-  @apply text-cyan-400 hover:text-cyan-300 underline;
+body.is-resizing {
+  @apply cursor-col-resize select-none;
+}
+body.is-resizing #canvas,
+body.is-resizing #right-panel {
+  pointer-events: none;
 }

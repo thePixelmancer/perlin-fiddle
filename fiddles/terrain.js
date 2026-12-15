@@ -34,41 +34,26 @@ function column() {
   v.height = math.floor(v.sea_y + (v.elevation - 0.35) * 120);
 
   // Beach, grass, rock and snow bands by elevation.
-  v.surface_color =
-    v.elevation < 0.35
-      ? { r: 0.8, g: 0.75, b: 0.5 }
-      : v.elevation < 0.55
-        ? {
-            r: 0.9 - (v.elevation - 0.35) * 2.5 * 0.3,
-            g: 0.85 - (v.elevation - 0.35) * 2.5 * 0.25,
-            b: 0.6 - (v.elevation - 0.35) * 2.5 * 0.2,
-          }
-        : v.elevation < 0.75
-          ? {
-              r: 0.4 + (v.elevation - 0.55) * 5 * 0.2,
-              g: 0.7 + (v.elevation - 0.55) * 5 * 0.15,
-              b: 0.3 - (v.elevation - 0.55) * 5 * 0.1,
-            }
-          : {
-              r: 0.8 + (v.elevation - 0.75) * 4,
-              g: 0.8 + (v.elevation - 0.75) * 4,
-              b: 0.8 + (v.elevation - 0.75) * 4,
-            };
+  v.red = v.elevation < 0.35 ? 0.8
+    : v.elevation < 0.55 ? 0.9 - (v.elevation - 0.35) * 2.5 * 0.3
+    : v.elevation < 0.75 ? 0.4 + (v.elevation - 0.55) * 5 * 0.2
+    : 0.8 + (v.elevation - 0.75) * 4;
+  v.green = v.elevation < 0.35 ? 0.75
+    : v.elevation < 0.55 ? 0.85 - (v.elevation - 0.35) * 2.5 * 0.25
+    : v.elevation < 0.75 ? 0.7 + (v.elevation - 0.55) * 5 * 0.15
+    : 0.8 + (v.elevation - 0.75) * 4;
+  v.blue = v.elevation < 0.35 ? 0.5
+    : v.elevation < 0.55 ? 0.6 - (v.elevation - 0.35) * 2.5 * 0.2
+    : v.elevation < 0.75 ? 0.3 - (v.elevation - 0.55) * 5 * 0.1
+    : 0.8 + (v.elevation - 0.75) * 4;
 }
 
 function block() {
   v.depth = v.height - v.originy; // blocks below the surface
 
-  // Above the ground: water up to sea level, air otherwise.
-  if (v.depth < 0) {
-    return v.originy <= v.sea_y ? "minecraft:water" : null;
-  }
-
-  if (v.depth === 0) return v.surface_color;
-
-  // A few blocks of darker subsurface, then stone.
-  if (v.depth < 4) {
-    return { r: v.surface_color.r * 0.65, g: v.surface_color.g * 0.65, b: v.surface_color.b * 0.65 };
-  }
-  return { r: 0.45, g: 0.45, b: 0.47 };
+  // Water above low ground, surface colors, darker subsurface, then stone.
+  return v.depth < 0 ? (v.originy <= v.sea_y ? "minecraft:water" : null)
+    : v.depth == 0 ? { r: v.red, g: v.green, b: v.blue }
+    : v.depth < 4 ? { r: v.red * 0.65, g: v.green * 0.65, b: v.blue * 0.65 }
+    : { r: 0.45, g: 0.45, b: 0.47 };
 }

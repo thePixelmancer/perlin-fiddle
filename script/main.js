@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { getScript } from "./codemirror-setup.js";
+import { getScript, onScriptChange } from "./codemirror-setup.js";
 import ChunkWorkerPool from "./chunk-worker-pool.js";
 import { getWorldSeed } from "./utils.js";
 
@@ -22,8 +22,8 @@ const CHUNK_SIZE = 16; // Must match CHUNK_SIZE in voxel-worker.js.
 const DEFAULT_Y_MIN = -64;
 const DEFAULT_Y_MAX = 319;
 const MAX_WORLD_HEIGHT = 1024;
-const DEFAULT_RENDER_DISTANCE = 128; // In blocks; chunks within this distance (rounded up to whole chunks) are generated.
-const MAX_RENDER_DISTANCE = 384;
+const DEFAULT_RENDER_DISTANCE = 512; // In blocks; chunks within this distance (rounded up to whole chunks) are generated.
+const MAX_RENDER_DISTANCE = 1024;
 
 // Chunks farther than render distance + this margin (in chunks) from the camera
 // target are disposed. The margin stops chunks flickering in and out at the edge.
@@ -84,7 +84,29 @@ renderer.setPixelRatio(window.devicePixelRatio);
 canvasHost.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(BACKGROUND_COLOR);
+const plainBackground = new THREE.Color(BACKGROUND_COLOR);
+
+function createSkyBackground() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1024;
+  canvas.height = 512;
+  const ctx = canvas.getContext("2d");
+  const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  gradient.addColorStop(0, "#467ad0");
+  gradient.addColorStop(0.35, "#78aaf0");
+  gradient.addColorStop(0.5, "#c2def5");
+  gradient.addColorStop(0.65, "#a9c8e5");
+  gradient.addColorStop(1, "#7896bd");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.mapping = THREE.EquirectangularReflectionMapping;
+  return texture;
+}
+
+const skyBackground = createSkyBackground();
+scene.background = skyBackground;
 
 // Chunk-border style grid: instead of a separate plane, the terrain itself is tinted wherever it
 // crosses a grid plane (vertical planes every `gridSize` blocks in X/Z, horizontal ones every
@@ -93,7 +115,9 @@ const GRID_LINE_OPACITY = 0.55;
 const gridUniforms = {
   uGridSize: { value: 16 },
   uGridY: { value: DEFAULT_GRID_Y },
-  uGridColor: { value: new THREE.Color(0xffffff) },
+  uGridColor: { value: new THREE.Color(0x808080) },
+  uChunkGridEnabled: { value: 1 },
+  uElevationGridEnabled: { value: 1 },
 };
 
 const addGridToShader = (shader) => {
@@ -110,7 +134,9 @@ const addGridToShader = (shader) => {
 varying vec3 vWorldPos;
 uniform float uGridSize;
 uniform float uGridY;
-uniform vec3 uGridColor;`
+uniform vec3 uGridColor;
+uniform float uChunkGridEnabled;
+uniform float uElevationGridEnabled;`
     )
     .replace(
       "#include <opaque_fragment>",
@@ -124,6 +150,7 @@ uniform vec3 uGridColor;`
   vec3 line = (1.0 - smoothstep(vec3(0.0), pixelSize * 1.2, distanceToLine)) * inPlane;
   // Fade lines out once they are denser than the screen can resolve.
   line *= 1.0 - smoothstep(0.15, 0.35, pixelSize);
+  line *= vec3(uChunkGridEnabled, uElevationGridEnabled, uChunkGridEnabled);
   outgoingLight = mix(outgoingLight, uGridColor, max(max(line.x, line.y), line.z) * ${GRID_LINE_OPACITY.toFixed(2)});
 }
 #include <opaque_fragment>`
@@ -138,6 +165,9 @@ transparentMaterial.onBeforeCompile = addGridToShader;
 
 const perspectiveCamera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 10000);
 const orthographicCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, -10000, 10000);
+const skyCamera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 10000);
+const skyScene = new THREE.Scene();
+skyScene.background = skyBackground;
 let orthographicHeight = 100; // World units visible vertically at zoom 1.
 let camera = perspectiveCamera;
 let controls = null;
@@ -150,6 +180,8 @@ function resize() {
   renderer.setSize(width, height);
   perspectiveCamera.aspect = aspect;
   perspectiveCamera.updateProjectionMatrix();
+  skyCamera.aspect = aspect;
+  skyCamera.updateProjectionMatrix();
   updateOrthographicFrustum(aspect);
 }
 
@@ -226,12 +258,9 @@ function setProjection(projection) {
   updateViewButtons();
 }
 
-const VIEW_BUTTON_ACTIVE = ["bg-cyan-700", "text-white"];
 function updateViewButtons() {
   for (const button of document.querySelectorAll("[data-view]")) {
-    const isActive = button.dataset.view === view.mode;
-    button.classList.toggle(VIEW_BUTTON_ACTIVE[0], isActive);
-    button.classList.toggle(VIEW_BUTTON_ACTIVE[1], isActive);
+    button.classList.toggle("is-active", button.dataset.view === view.mode);
   }
 
   const sideButton = document.getElementById("view-side");
@@ -245,6 +274,18 @@ for (const button of document.querySelectorAll("[data-view]")) {
 }
 document.getElementById("projection-toggle").addEventListener("click", () => {
   setProjection(view.projection === "perspective" ? "orthographic" : "perspective");
+});
+document.getElementById("camera-reset").addEventListener("click", () => {
+  view.mode = "free";
+  view.sideIndex = 0;
+  setProjection("perspective");
+  controls.target.copy(INITIAL_TARGET);
+  camera.position.copy(INITIAL_TARGET).addScaledVector(VIEW_DIRECTIONS.free.clone().normalize(), INITIAL_DISTANCE);
+  camera.zoom = 1;
+  camera.updateProjectionMatrix();
+  applyControlMode();
+  controls.update();
+  updateViewButtons();
 });
 
 // ---------------------------------------------------------------------------
@@ -266,6 +307,8 @@ chunkPool.onChunk = (data) => {
 
   entry.status = "ready";
   entry.edges = data.edges;
+  entry.edgeTops = data.edgeTops;
+  entry.stripHeight = data.stripHeight;
   entry.height = currentRun.yMax - currentRun.yMin + 1;
   if (data.indices.length > 0) {
     entry.mesh = createChunkMesh(entry, data.positions, data.colors, 3, data.indices, chunkMaterial);
@@ -345,7 +388,7 @@ const CAP_CORNERS = [
 
 /** Build the cross-section of one chunk side: an opaque mesh and a transparent one, each only if it has quads. */
 function createCapMeshes(entry, sideIndex) {
-  const { edges, height } = entry;
+  const { edges, edgeTops, stripHeight, height } = entry;
   const { axis, sign, u, v, shade } = CAP_SIDES[sideIndex];
   const alongAxis = axis === 0 ? 2 : 0;
   const sideStart = sideIndex * CHUNK_SIZE * height;
@@ -356,9 +399,10 @@ function createCapMeshes(entry, sideIndex) {
   ];
   const partOf = (block) => parts[block >>> 24 === 255 ? 0 : 1];
 
+  // A block with a top strip is drawn as two quads.
   for (let i = 0; i < CHUNK_SIZE * height; i++) {
     const block = edges[sideStart + i];
-    if (block !== 0) partOf(block).quads++;
+    if (block !== 0) partOf(block).quads += edgeTops[sideStart + i] !== 0 ? 2 : 1;
   }
   for (const part of parts) {
     part.positions = new Float32Array(part.quads * 12);
@@ -367,34 +411,47 @@ function createCapMeshes(entry, sideIndex) {
     part.quads = 0;
   }
 
+  // Which of a quad's two corner coordinates runs along Y.
+  const yCorner = u === 1 ? 0 : 1;
   const base = [0, 0, 0];
+  const addQuad = (part, block, y0, y1) => {
+    const quad = part.quads++;
+    for (let c = 0; c < 4; c++) {
+      const o = (quad * 4 + c) * 3;
+      const point = [base[0], base[1], base[2]];
+      point[axis] = sign > 0 ? CHUNK_SIZE : 0;
+      point[u] = base[u] + CAP_CORNERS[c][0];
+      point[v] = base[v] + CAP_CORNERS[c][1];
+      point[1] = base[1] + (CAP_CORNERS[c][yCorner] ? y1 : y0);
+      part.positions[o] = point[0];
+      part.positions[o + 1] = point[1];
+      part.positions[o + 2] = point[2];
+
+      const co = (quad * 4 + c) * part.colorSize;
+      part.colors[co] = ((block >>> 16) & 255) * shade;
+      part.colors[co + 1] = ((block >>> 8) & 255) * shade;
+      part.colors[co + 2] = (block & 255) * shade;
+      if (part.colorSize === 4) part.colors[co + 3] = block >>> 24;
+    }
+    const v0 = quad * 4;
+    part.indices.set([v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3], quad * 6);
+  };
+
   for (let along = 0; along < CHUNK_SIZE; along++) {
     for (let y = 0; y < height; y++) {
       const block = edges[sideStart + along * height + y];
       if (block === 0) continue;
 
+      const top = edgeTops[sideStart + along * height + y];
       const part = partOf(block);
-      const quad = part.quads++;
       base[alongAxis] = along;
       base[1] = currentRun.yMin + y;
-      for (let c = 0; c < 4; c++) {
-        const o = (quad * 4 + c) * 3;
-        const point = [base[0], base[1], base[2]];
-        point[axis] = sign > 0 ? CHUNK_SIZE : 0;
-        point[u] = base[u] + CAP_CORNERS[c][0];
-        point[v] = base[v] + CAP_CORNERS[c][1];
-        part.positions[o] = point[0];
-        part.positions[o + 1] = point[1];
-        part.positions[o + 2] = point[2];
-
-        const co = (quad * 4 + c) * part.colorSize;
-        part.colors[co] = ((block >>> 16) & 255) * shade;
-        part.colors[co + 1] = ((block >>> 8) & 255) * shade;
-        part.colors[co + 2] = (block & 255) * shade;
-        if (part.colorSize === 4) part.colors[co + 3] = block >>> 24;
+      if (top === 0) {
+        addQuad(part, block, 0, 1);
+      } else {
+        addQuad(part, block, 0, 1 - stripHeight);
+        addQuad(part, top, 1 - stripHeight, 1);
       }
-      const v0 = quad * 4;
-      part.indices.set([v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3], quad * 6);
     }
   }
 
@@ -463,7 +520,7 @@ function updateChunks() {
 
   for (const { cx, cz } of missing.slice(0, slots)) {
     const key = chunkKey(cx, cz);
-    chunks.set(key, { cx, cz, status: "pending", mesh: null, transparentMesh: null, edges: null, height: 0, caps: [null, null, null, null] });
+    chunks.set(key, { cx, cz, status: "pending", mesh: null, transparentMesh: null, edges: null, edgeTops: null, stripHeight: 0, height: 0, caps: [null, null, null, null] });
     inFlight.add(key);
     chunkPool.requestChunk({
       runId: currentRun.id,
@@ -646,6 +703,11 @@ function bindSettingsInputs() {
   const gridSize = document.getElementById("gridSizeInput");
   const gridY = document.getElementById("gridYInput");
   const gridColor = document.getElementById("gridColorInput");
+  const chunkGrid = document.getElementById("chunkGridInput");
+  const elevationGrid = document.getElementById("elevationGridInput");
+  const floorPlane = document.getElementById("floorPlaneInput");
+  const ceilingPlane = document.getElementById("ceilingPlaneInput");
+  const skyBackgroundInput = document.getElementById("skyBackgroundInput");
 
   const syncRenderDistance = () => {
     const blocks = Math.min(Math.max(readInt("renderDistanceInput", DEFAULT_RENDER_DISTANCE), CHUNK_SIZE), MAX_RENDER_DISTANCE);
@@ -658,20 +720,39 @@ function bindSettingsInputs() {
     gridUniforms.uGridY.value = readInt("gridYInput", DEFAULT_GRID_Y);
   };
   const syncGridColor = () => gridUniforms.uGridColor.value.set(gridColor.value);
+  const syncChunkGrid = () => (gridUniforms.uChunkGridEnabled.value = Number(chunkGrid.checked));
+  const syncElevationGrid = () => (gridUniforms.uElevationGridEnabled.value = Number(elevationGrid.checked));
+  const syncFloorPlane = () => (bottomPlane.visible = floorPlane.checked);
+  const syncCeilingPlane = () => (topPlane.visible = ceilingPlane.checked);
+  const syncSkyBackground = () => (scene.background = skyBackgroundInput.checked ? skyBackground : plainBackground);
 
   renderDistance.addEventListener("input", syncRenderDistance);
+  renderDistance.addEventListener("change", () => {
+    syncRenderDistance();
+    renderDistance.value = Math.min(Math.max(readInt("renderDistanceInput", DEFAULT_RENDER_DISTANCE), CHUNK_SIZE), MAX_RENDER_DISTANCE);
+  });
   gridSize.addEventListener("input", syncGridSize);
   gridY.addEventListener("input", syncGridY);
   gridColor.addEventListener("input", syncGridColor);
+  chunkGrid.addEventListener("change", syncChunkGrid);
+  elevationGrid.addEventListener("change", syncElevationGrid);
+  floorPlane.addEventListener("change", syncFloorPlane);
+  ceilingPlane.addEventListener("change", syncCeilingPlane);
+  skyBackgroundInput.addEventListener("change", syncSkyBackground);
   syncRenderDistance();
   syncGridSize();
   syncGridY();
   syncGridColor();
+  syncChunkGrid();
+  syncElevationGrid();
+  syncFloorPlane();
+  syncCeilingPlane();
+  syncSkyBackground();
 
-  // Seed and Y range change what every chunk contains, so restart a live run right away.
+  // Apply world settings to the active code without running pending editor changes.
   for (const id of ["worldSeedInput", "yMinInput", "yMaxInput"]) {
     document.getElementById(id).addEventListener("change", () => {
-      if (!isPaused) startRun();
+      if (!isPaused) startRun(currentRun.code);
     });
   }
 }
@@ -691,7 +772,20 @@ function frame() {
   updateChunks();
   updateBoundaryPlanes();
   updateInfo();
-  renderer.render(scene, camera);
+  if (camera === orthographicCamera && scene.background === skyBackground) {
+    // Three.js's background cube does not fill an orthographic frustum.
+    skyCamera.quaternion.copy(camera.quaternion);
+    renderer.autoClear = false;
+    renderer.clear();
+    renderer.render(skyScene, skyCamera);
+    renderer.clearDepth();
+    scene.background = null;
+    renderer.render(scene, camera);
+    scene.background = skyBackground;
+    renderer.autoClear = true;
+  } else {
+    renderer.render(scene, camera);
+  }
   requestAnimationFrame(frame);
 }
 
@@ -706,22 +800,30 @@ updateViewButtons();
 requestAnimationFrame(frame);
 
 // ---------------------------------------------------------------------------
-// Run / pause button
+// Run and pause controls
 // ---------------------------------------------------------------------------
-const PLAY_ICON_PATH =
-  "M2.25 12c0-5.385 4.365-9.75 9.75-9.75s9.75 4.365 9.75 9.75-4.365 9.75-9.75 9.75S2.25 17.385 2.25 12Zm14.024-.983a1.125 1.125 0 0 1 0 1.966l-5.603 3.113A1.125 1.125 0 0 1 9 15.113V8.887c0-.857.921-1.4 1.671-.983l5.603 3.113Z";
-const PAUSE_ICON_PATH =
-  "M2.25 12c0-5.385 4.365-9.75 9.75-9.75s9.75 4.365 9.75 9.75-4.365 9.75-9.75 9.75S2.25 17.385 2.25 12ZM9 8.25a.75.75 0 0 0-.75.75v6c0 .414.336.75.75.75h.75a.75.75 0 0 0 .75-.75V9a.75.75 0 0 0-.75-.75H9Zm5.25 0a.75.75 0 0 0-.75.75v6c0 .414.336.75.75.75H15a.75.75 0 0 0 .75-.75V9a.75.75 0 0 0-.75-.75h-.75Z";
+function updateRunControls() {
+  const changed = currentRun !== null && getScript() !== currentRun.code;
+  document.getElementById("run-button").querySelector("span").textContent = changed ? "Run updated code" : "Run";
+  const pauseButton = document.getElementById("pause-button");
+  pauseButton.disabled = currentRun === null;
+  const showResume = currentRun !== null && isPaused;
+  pauseButton.querySelector("span").textContent = showResume ? "Resume" : "Pause";
+  pauseButton.dataset.state = showResume ? "paused" : "running";
 
-function setRunButtonState(paused) {
-  const button = document.getElementById("run-button");
-  button.querySelector("svg path").setAttribute("d", paused ? PLAY_ICON_PATH : PAUSE_ICON_PATH);
-  button.querySelector("span").textContent = paused ? "Run" : "Pause";
+  let state = "running";
+  let message = "Running";
+  if (currentRun === null) [state, message] = ["idle", "Not run yet"];
+  else if (changed) [state, message] = ["dirty", "Code changed since last run"];
+  else if (isPaused) [state, message] = ["paused", "Paused"];
+
+  const scriptStatus = document.getElementById("script-status");
+  if (scriptStatus.textContent !== message) scriptStatus.textContent = message;
+  document.getElementById("status-dot").dataset.state = state;
 }
 
-/** Resume generation, starting a fresh run (and dropping cached chunks) if the code, seed or Y range changed. */
-function startRun() {
-  const code = getScript();
+/** Start or resume generation, dropping cached chunks if the code, seed or Y range changed. */
+function startRun(code = getScript()) {
   const worldSeed = getWorldSeed();
   const { yMin, yMax } = readYRange();
 
@@ -740,14 +842,19 @@ function startRun() {
   }
 
   isPaused = false;
+  updateRunControls();
 }
 
-document.getElementById("run-button").addEventListener("click", () => {
-  if (isPaused) startRun();
-  else isPaused = true;
-
-  setRunButtonState(isPaused);
+document.getElementById("run-button").addEventListener("click", () => startRun());
+document.getElementById("pause-button").addEventListener("click", () => {
+  if (isPaused) startRun(currentRun.code);
+  else {
+    isPaused = true;
+    updateRunControls();
+  }
 });
+onScriptChange(updateRunControls);
+updateRunControls();
 
 // Shift+Enter runs the code.
 document.addEventListener("keydown", (event) => {

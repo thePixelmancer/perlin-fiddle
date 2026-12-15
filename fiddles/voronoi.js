@@ -30,11 +30,10 @@ function column() {
       v.dz = v.originz - v.pz;
       v.dist = math.sqrt(v.dx * v.dx + v.dz * v.dz);
 
-      if (v.dist < v.min_dist) {
-        v.min_dist = v.dist;
-        v.closest_x = v.cx;
-        v.closest_z = v.cz;
-      }
+      v.is_closest = v.dist < v.min_dist;
+      v.closest_x = v.is_closest ? v.cx : v.closest_x;
+      v.closest_z = v.is_closest ? v.cz : v.closest_z;
+      v.min_dist = v.is_closest ? v.dist : v.min_dist;
     }
   }
 

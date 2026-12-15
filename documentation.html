@@ -14,7 +14,7 @@
       <section class="mb-8">
         <h2 class="text-xl font-semibold text-cyan-300 mb-3">Welcome to Perlin Fiddle</h2>
         <p class="mb-4">
-          A real-time visual editor for procedural generation. Write <code class="text-amber-300">setup()</code>, <code class="text-amber-300">column()</code> and <code class="text-amber-300">block()</code> functions that decide what every block in a 3D voxel world is, using Perlin noise,
+          A real-time visual editor for procedural generation. Write <code class="text-amber-300">setup()</code>, <code class="text-amber-300">chunk()</code>, <code class="text-amber-300">column()</code> and <code class="text-amber-300">block()</code> functions that decide what every block in a 3D voxel world is, using Perlin noise,
           mathematics, and custom algorithms, and see the terrain as a Minecraft-style world. You can write either standard JavaScript or
           Molang-style expressions to create terrain, caves, biomes, and more.
         </p>
@@ -27,37 +27,54 @@
           <li>
             Click <span class="text-cyan-400 font-semibold">Run</span> or press
             <span class="bg-gray-600 px-1.5 py-0.5 rounded text-sm">Shift+Enter</span>
-            to execute
+            to execute. After editing, use <span class="text-cyan-400 font-semibold">Run updated code</span> to apply the changes;
+            <span class="text-cyan-400">Pause</span> and <span class="text-cyan-400">Resume</span> control generation separately without applying
+            pending code edits
           </li>
           <li>The world is generated in 16x16 block chunks around the camera, nearest chunks first</li>
           <li>
-            The <span class="text-cyan-400">Settings</span> tab holds the world and grid options below. <span class="text-cyan-400">Min Y</span> /
+            The <span class="text-cyan-400">World</span> tab holds the world and grid options below. <span class="text-cyan-400">Min Y</span> /
             <span class="text-cyan-400">Max Y</span> set the vertical range that is generated (default
             -64 to 319). A smaller range generates faster
           </li>
           <li>
-            <span class="text-cyan-400">Render Distance</span> is how far around the camera target, in blocks, chunks are generated (default 128,
-            rounded up to whole 16-block chunks). The loaded area is always a square matching the grid bounds
+            <span class="text-cyan-400">Render Distance</span> is how far around the camera target, in blocks, chunks are generated (default 512,
+            maximum 1,024, rounded up to whole 16-block chunks). The loaded area is always a square matching the grid bounds; larger distances
+            generate more chunks and can be slower
           </li>
           <li>
             A faint <span class="text-red-400">red</span> plane marks the bottom of the world (Min Y) and a <span class="text-cyan-400">blue</span> plane
-            marks the top (Max Y + 1), both gridded per chunk
+            marks the top (Max Y + 1), both gridded per chunk. The <span class="text-cyan-400">Floor</span> and
+            <span class="text-cyan-400">Ceiling</span> options in the <span class="text-cyan-400">Layers</span> menu of the viewport toolbar toggle these planes independently
           </li>
-          <li><span class="text-cyan-400">Grid Size</span> (0 turns it off), <span class="text-cyan-400">Grid Y</span> and <span class="text-cyan-400">Grid Color</span> control the reference grid</li>
+          <li><span class="text-cyan-400">Chunk Grid</span> and <span class="text-cyan-400">Elevation Grid</span> in the Layers menu independently toggle the X/Z and Y grid lines on terrain. In the World tab, <span class="text-cyan-400">Size</span> (0 turns both off), <span class="text-cyan-400">Y offset</span> and <span class="text-cyan-400">Color</span> under Grid overlay control their spacing, elevation offset and color</li>
+          <li><span class="text-cyan-400">Sky background</span> in the Layers menu toggles the sky gradient; turn it off to use the solid background</li>
         </ol>
       </section>
 
       <section class="mb-8">
-        <h2 class="text-xl font-semibold text-cyan-300 mb-3">Your Code: setup(), column() and block()</h2>
+        <h2 class="text-xl font-semibold text-cyan-300 mb-3">        Your Code: setup(), chunk(), column() and block()</h2>
         <p class="mb-4">
-          Your code declares up to three functions. They share the same <code class="text-amber-300">v</code> object, and you can add your own helper
+                  Your code declares up to four functions. They share the same <code class="text-amber-300">v</code> object, and you can add your own helper
           functions next to them:
+        </p>
+        <p class="mb-4">
+          The examples use Molang-style variables, math and conditional expressions inside JavaScript functions. The editor executes JavaScript,
+          not native Molang; loops, block names and RGB object returns are part of this app's JavaScript interface.
         </p>
         <div class="bg-gray-700 rounded p-4 mb-4">
           <p class="text-sm text-gray-300 mb-2"><strong>function setup()</strong> - runs once per chunk, before any column:</p>
           <ul class="text-sm text-gray-300 space-y-1">
             <li>Store constants and settings on <code class="text-amber-300">v</code> (frequencies, sea level, thresholds...)</li>
             <li>Every column starts with a copy of these values, so <code class="text-amber-300">column()</code> and <code class="text-amber-300">block()</code> can read them</li>
+          </ul>
+        </div>
+        <div class="bg-gray-700 rounded p-4 mb-4">
+          <p class="text-sm text-gray-300 mb-2"><strong>function chunk()</strong> - runs once per chunk, right after <code class="text-amber-300">setup()</code> and before any column:</p>
+          <ul class="text-sm text-gray-300 space-y-1">
+            <li><code class="text-amber-300">v.chunkx, v.chunkz</code> - The chunk's index. <code class="text-amber-300">v.originx, v.originz</code> are the chunk's lowest X/Z block position</li>
+            <li>Do work that is the same for the whole chunk here (regional noise, biome choice) and store it on <code class="text-amber-300">v</code> for <code class="text-amber-300">column()</code> and <code class="text-amber-300">block()</code></li>
+            <li><code class="text-amber-300">return false;</code> skips the whole chunk (it stays empty). Any other result, or no return, generates it</li>
           </ul>
         </div>
         <div class="bg-gray-700 rounded p-4 mb-4">
@@ -74,12 +91,12 @@
           </p>
           <ul class="text-sm text-gray-300 space-y-1">
             <li><code class="text-amber-300">v.originy</code> - The block's height (alias: <code class="text-amber-300">v.worldy</code>). Y is up, like in Minecraft</li>
-            <li>Everything <code class="text-amber-300">setup()</code> and <code class="text-amber-300">column()</code> stored on <code class="text-amber-300">v</code> is available here</li>
+            <li>Everything <code class="text-amber-300">setup()</code>, <code class="text-amber-300">chunk()</code> and <code class="text-amber-300">column()</code> stored on <code class="text-amber-300">v</code> is available here</li>
             <li>It returns the block (see below)</li>
           </ul>
         </div>
         <div class="bg-gray-700 rounded p-4 mb-4">
-          <p class="text-sm text-gray-300 mb-2"><strong>Available in all three:</strong></p>
+          <p class="text-sm text-gray-300 mb-2"><strong>Available in all four:</strong></p>
           <ul class="text-sm text-gray-300 space-y-1">
             <li><code class="text-amber-300">q.noise(x, z)</code> - 2D noise, see below</li>
             <li><code class="text-amber-300">q.seed</code> - The world seed from the controls</li>
@@ -89,7 +106,7 @@
         <p class="text-sm text-gray-400">
           Only values stored on <code class="text-amber-300">v</code> are shared between the functions; <code class="text-amber-300">const</code> and
           <code class="text-amber-300">let</code> variables stay inside their own function. <code class="text-amber-300">v</code> is a fresh copy of the
-          setup values for every column, but it carries over from block to block within one column. Code without any of the three functions
+          setup and chunk values for every column, but it carries over from block to block within one column. Code without any of the four functions
           is treated as the body of <code class="text-amber-300">block()</code>
         </p>
       </section>
@@ -126,7 +143,7 @@
       <section class="mb-8">
         <h2 class="text-xl font-semibold text-cyan-300 mb-3">Variables & Objects</h2>
         <p class="mb-4">
-          Create variables with <code class="text-amber-300">v.name</code> to store and reuse values. Set them in <code class="text-amber-300">setup()</code> or
+          Create variables with <code class="text-amber-300">v.name</code> to store and reuse values. Set them in <code class="text-amber-300">setup()</code>, <code class="text-amber-300">chunk()</code> or
           <code class="text-amber-300">column()</code> to share them with <code class="text-amber-300">block()</code>.
         </p>
         <div class="bg-gray-700 rounded p-4 mb-4">
@@ -194,8 +211,9 @@
           <li><strong>Side:</strong> Looks horizontally at the terrain. Click it again to rotate the view 90° (north, west, south, east)</li>
           <li><strong>Free:</strong> Drag to orbit, right-drag to pan, scroll to zoom</li>
           <li><strong>Perspective / Orthographic:</strong> Switch the projection. Orthographic keeps block sizes constant, which suits Top and Side</li>
+          <li><strong>Reset Camera:</strong> Restore the initial target, free view, zoom and perspective projection</li>
           <li><strong>Block inspector:</strong> Hover a block to highlight it and see its coordinates and RGB color (0-255, hex and 0-1) in the top-left corner</li>
-          <li><strong>Grid Overlay:</strong> Chunk-border style lines drawn on the terrain wherever it crosses a vertical plane every <span class="text-cyan-400">Grid Size</span> blocks in X and Z, or a horizontal plane every Grid Size blocks from <span class="text-cyan-400">Grid Y</span></li>
+          <li><strong>Grid Overlay:</strong> Chunk-border style lines drawn on the terrain wherever it crosses a vertical plane every <span class="text-cyan-400">Size</span> blocks in X and Z, or a horizontal plane every Size blocks from <span class="text-cyan-400">Y offset</span>. The chunk and elevation lines can be toggled separately from the Layers menu</li>
           <li><strong>Chunk streaming:</strong> Chunks are generated around the camera target and unloaded when you move far away. The outer edge of the loaded world shows a cross-section of its blocks</li>
         </ul>
       </section>
@@ -204,7 +222,7 @@
         <h2 class="text-xl font-semibold text-cyan-300 mb-3">Code Management</h2>
         <ul class="list-disc pl-5 space-y-2 mb-4">
           <li><strong>Auto-save:</strong> Your code is automatically saved to browser storage</li>
-          <li><strong>Load Examples:</strong> Use the dropdown menu to load pre-made examples</li>
+          <li><strong>Load Examples:</strong> Use the dropdown to explore Terrain (layered noise and rivers), Minecraft World (climate and biomes), Skylands (floating islands), Lunar Surface (craters), Noise Techniques (raw, absolute, inverted absolute, and cubed noise), and Voronoi (cellular plateaus). The Noise Techniques tiles repeat and use the same noise field: green is raw, orange is absolute, cyan is inverted absolute, and purple is cubed</li>
           <li><strong>Copy:</strong> The Copy button in the editor header copies the whole script minified and without comments</li>
           <li><strong>Share Link:</strong> Generate a shareable link with your code embedded (base64 encoded)</li>
           <li>
@@ -256,7 +274,7 @@
           <li>Clamp values with <code class="text-amber-300">math.clamp()</code> to prevent out-of-range colors</li>
           <li>Use <code class="text-amber-300">math.lerp()</code> to smoothly blend between two colors based on a condition</li>
           <li>Comment your code to remember what each section does</li>
-          <li>Check the status text at the bottom right of the viewport for error messages if generation fails</li>
+          <li>Check the status text at the top right of the viewport for error messages if generation fails</li>
           <li>Perlin noise is seeded, so you'll get the same output each time (reproducible)</li>
         </ul>
       </section>

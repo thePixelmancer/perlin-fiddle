@@ -55,18 +55,17 @@ function column() {
   // island noise with shrinking steps, so every column of an island lands on (nearly) the same spot.
   v.ax = v.originx;
   v.az = v.originz;
-  if (v.n > v.cutoff) {
-    v.step = 100;
-    for (v.i = 0; v.i < 12; v.i++) {
-      v.gx =
-        q.noise((v.ax + 8) * v.frequency, v.az * v.frequency) - q.noise((v.ax - 8) * v.frequency, v.az * v.frequency);
-      v.gz =
-        q.noise(v.ax * v.frequency, (v.az + 8) * v.frequency) - q.noise(v.ax * v.frequency, (v.az - 8) * v.frequency);
-      v.glen = math.sqrt(v.gx * v.gx + v.gz * v.gz) + 0.000001;
-      v.ax = v.ax + (v.gx / v.glen) * v.step;
-      v.az = v.az + (v.gz / v.glen) * v.step;
-      v.step = v.step * 0.75;
-    }
+  if (!(v.n > v.cutoff)) return false;
+  v.step = 100;
+  for (v.i = 0; v.i < 12; v.i++) {
+    v.gx =
+      q.noise((v.ax + 8) * v.frequency, v.az * v.frequency) - q.noise((v.ax - 8) * v.frequency, v.az * v.frequency);
+    v.gz =
+      q.noise(v.ax * v.frequency, (v.az + 8) * v.frequency) - q.noise(v.ax * v.frequency, (v.az - 8) * v.frequency);
+    v.glen = math.sqrt(v.gx * v.gx + v.gz * v.gz) + 0.000001;
+    v.ax = v.ax + (v.gx / v.glen) * v.step;
+    v.az = v.az + (v.gz / v.glen) * v.step;
+    v.step = v.step * 0.75;
   }
   v.temperature = q.noise(v.ax * v.climate_frequency + 1000, v.az * v.climate_frequency + 1000);
   v.humidity = q.noise(v.ax * v.climate_frequency + 2000, v.az * v.climate_frequency + 2000);
@@ -77,95 +76,33 @@ function column() {
   // Biome ids (see the palettes in block()):
   // 0 plains, 1 forest (podzol), 2 nether, 3 desert, 4 snowy, 5 mushroom, 6 end, 7 badlands,
   // 8 stony peak. Noise values cluster near 0, so the thresholds are small.
-  v.biome = 0;
-  if (v.temperature < -0.2) {
-    v.biome = 4;
-  } else if (v.temperature > 0.2) {
-    v.biome = v.humidity > 0.1 ? 0 : v.humidity > -0.1 ? 7 : 3;
-  } else if (v.humidity > 0.1) {
-    v.biome = 1;
-  }
+  v.biome = v.temperature < -0.2 ? 4
+    : v.temperature > 0.2 ? (v.humidity > 0.1 ? 0 : v.humidity > -0.1 ? 7 : 3)
+    : v.humidity > 0.1 ? 1 : 0;
 
   // High weirdness replaces the biome with an exotic one chosen by temperature.
-  if (v.weirdness > 0.35) {
-    v.biome = v.temperature > 0.1 ? 2 : v.temperature < -0.1 ? 6 : 5;
-  }
+  v.biome = v.weirdness > 0.35 ? (v.temperature > 0.1 ? 2 : v.temperature < -0.1 ? 6 : 5) : v.biome;
 
   // Deep inland with low erosion the island rises into bare rock.
-  if (v.continentalness > 0.2 && v.erosion < -0.15 && v.biome < 2) {
-    v.biome = 8;
-  }
+  v.biome = v.continentalness > 0.2 && v.erosion < -0.15 && v.biome < 2 ? 8 : v.biome;
 
   // Columns with no island stay empty, so block() never runs for them.
   return v.n > v.cutoff;
 }
 
 function block() {
-  if (v.originy > v.top || v.originy < v.bottom) return null;
-
   // How many blocks below the surface this block is (0 = the surface block).
   v.layer = math.floor(v.top - v.originy);
-
-  // Biome ids come from the climate noises above.
-  v.palette = v.biome;
-
-  // 0: grassland, with sandy beaches
-  if (v.palette === 0) {
-    if (v.is_beach) {
-      if (v.layer === 0) return "minecraft:sand";
-      if (v.layer < 4) return "minecraft:sandstone";
-    } else {
-      if (v.layer === 0) return "minecraft:grass_block";
-      if (v.layer < 4) return "minecraft:dirt";
-    }
-    return "minecraft:stone";
-  }
-
-  // 1: podzol forest
-  if (v.palette === 1) {
-    if (v.layer === 0) return "minecraft:podzol";
-    if (v.layer < 4) return "minecraft:dirt";
-    return "minecraft:stone";
-  }
-
-  // 2: nether
-  if (v.palette === 2) {
-    if (v.layer === 0) return "minecraft:netherrack";
-    if (v.layer < 4) return "minecraft:netherrack";
-    return "minecraft:basalt";
-  }
-
-  // 3: desert
-  if (v.palette === 3) {
-    if (v.layer < 4) return "minecraft:sand";
-    return "minecraft:sandstone";
-  }
-
-  // 4: snowy
-  if (v.palette === 4) {
-    if (v.layer === 0) return "minecraft:snow_block";
-    if (v.layer < 4) return "minecraft:dirt";
-    return "minecraft:stone";
-  }
-
-  // 5: mushroom
-  if (v.palette === 5) {
-    if (v.layer === 0) return "minecraft:mycelium";
-    if (v.layer < 4) return "minecraft:dirt";
-    return "minecraft:stone";
-  }
-
-  // 6: the end
-  if (v.palette === 6) return "minecraft:end_stone";
-
-  // 7: badlands
-  if (v.palette === 7) {
-    if (v.layer === 0) return "minecraft:red_sand";
-    if (v.layer < 4) return "minecraft:terracotta";
-    return "minecraft:stone";
-  }
-
-  // 8: stony peak
-  if (v.layer < 3) return "minecraft:gravel";
-  return "minecraft:stone";
+  return v.originy > v.top || v.originy < v.bottom ? null
+    : v.biome == 0 ? (v.is_beach
+      ? (v.layer == 0 ? "minecraft:sand" : v.layer < 4 ? "minecraft:sandstone" : "minecraft:stone")
+      : (v.layer == 0 ? "minecraft:grass_block" : v.layer < 4 ? "minecraft:dirt" : "minecraft:stone"))
+    : v.biome == 1 ? (v.layer == 0 ? "minecraft:podzol" : v.layer < 4 ? "minecraft:dirt" : "minecraft:stone")
+    : v.biome == 2 ? (v.layer < 4 ? "minecraft:netherrack" : "minecraft:basalt")
+    : v.biome == 3 ? (v.layer < 4 ? "minecraft:sand" : "minecraft:sandstone")
+    : v.biome == 4 ? (v.layer == 0 ? "minecraft:snow_block" : v.layer < 4 ? "minecraft:dirt" : "minecraft:stone")
+    : v.biome == 5 ? (v.layer == 0 ? "minecraft:mycelium" : v.layer < 4 ? "minecraft:dirt" : "minecraft:stone")
+    : v.biome == 6 ? "minecraft:end_stone"
+    : v.biome == 7 ? (v.layer == 0 ? "minecraft:red_sand" : v.layer < 4 ? "minecraft:terracotta" : "minecraft:stone")
+    : v.layer < 3 ? "minecraft:gravel" : "minecraft:stone";
 }

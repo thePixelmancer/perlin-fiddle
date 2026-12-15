@@ -3,21 +3,13 @@ import { copyWithFeedback, flashButton } from "./utils.js";
 
 // Listed explicitly because GitHub Pages cannot serve directory listings.
 const EXAMPLE_FIDDLES = [
-  "damascus.js",
-  "hex_grid.js",
   "lunar_surface.js",
   "minecraft_world.js",
-  "mountain_slopes.js",
-  "ridges.js",
-  "scattered_islands.js",
-  "shaded_mountain.js",
+  "noise_techniques.js",
   "skylands.js",
   "terrain.js",
   "voronoi.js",
 ];
-
-const ACTIVE_TAB_CLASSES = ["text-cyan-400", "border-cyan-400"];
-const INACTIVE_TAB_CLASSES = ["text-gray-400", "border-transparent"];
 
 // ---------------------------------------------------------------------------
 // Tabs
@@ -45,8 +37,8 @@ async function loadDocumentation() {
 function selectTab(tabName) {
   for (const button of document.querySelectorAll(".tab-button")) {
     const isActive = button.dataset.tab === tabName;
-    button.classList.add(...(isActive ? ACTIVE_TAB_CLASSES : INACTIVE_TAB_CLASSES));
-    button.classList.remove(...(isActive ? INACTIVE_TAB_CLASSES : ACTIVE_TAB_CLASSES));
+    button.classList.toggle("is-active", isActive);
+    button.setAttribute("aria-selected", isActive);
   }
 
   for (const [name, panel] of Object.entries(tabPanels)) {
@@ -60,6 +52,58 @@ function selectTab(tabName) {
 document.getElementById("tabs").addEventListener("click", (event) => {
   const tabButton = event.target.closest(".tab-button");
   if (tabButton) selectTab(tabButton.dataset.tab);
+});
+
+// ---------------------------------------------------------------------------
+// Resizable side panel (wide layouts only)
+// ---------------------------------------------------------------------------
+const PANEL_WIDTH_KEY = "perlin-fiddle-panel-width";
+const sidePanel = document.getElementById("right-panel");
+const splitter = document.getElementById("splitter");
+const workspace = document.getElementById("workspace");
+
+function setPanelWidth(pixels) {
+  const available = workspace.clientWidth;
+  const clamped = Math.min(Math.max(pixels, 320), available * 0.75);
+  sidePanel.style.setProperty("--panel-width", `${clamped}px`);
+  return clamped;
+}
+
+const savedWidth = parseFloat(localStorage.getItem(PANEL_WIDTH_KEY));
+if (Number.isFinite(savedWidth)) setPanelWidth(savedWidth);
+
+splitter.addEventListener("pointerdown", (event) => {
+  splitter.setPointerCapture(event.pointerId);
+  splitter.classList.add("is-dragging");
+  document.body.classList.add("is-resizing");
+});
+splitter.addEventListener("pointermove", (event) => {
+  if (!splitter.hasPointerCapture(event.pointerId)) return;
+  setPanelWidth(workspace.getBoundingClientRect().right - event.clientX);
+});
+splitter.addEventListener("pointerup", (event) => {
+  splitter.releasePointerCapture(event.pointerId);
+  splitter.classList.remove("is-dragging");
+  document.body.classList.remove("is-resizing");
+  localStorage.setItem(PANEL_WIDTH_KEY, String(sidePanel.offsetWidth));
+  refreshEditor();
+});
+splitter.addEventListener("keydown", (event) => {
+  const step = event.key === "ArrowLeft" ? 24 : event.key === "ArrowRight" ? -24 : 0;
+  if (!step) return;
+  localStorage.setItem(PANEL_WIDTH_KEY, String(setPanelWidth(sidePanel.offsetWidth + step)));
+  event.preventDefault();
+});
+
+// ---------------------------------------------------------------------------
+// Layers menu closes when clicking elsewhere or pressing Escape
+// ---------------------------------------------------------------------------
+const layersMenu = document.getElementById("layers-menu");
+document.addEventListener("pointerdown", (event) => {
+  if (!layersMenu.contains(event.target)) layersMenu.open = false;
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") layersMenu.open = false;
 });
 
 // ---------------------------------------------------------------------------
@@ -121,7 +165,7 @@ async function minifyScript(code) {
   if (!code.trim()) return "";
 
   const Terser = await loadTerser();
-  // Code without setup/column/block functions is a bare block script, so top-level `return` has to parse. Names are kept so the code still reads as the original.
+  // Code without setup/chunk/column/block functions is a bare block script, so top-level `return` has to parse. Names are kept so the code still reads as the original.
   const result = await Terser.minify(code, { parse: { bare_returns: true }, mangle: false, format: { comments: false } });
   return result.code;
 }

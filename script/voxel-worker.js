@@ -1,5 +1,5 @@
 // Runs in a dedicated Worker thread so heavy per-chunk generation never blocks
-// the main UI thread. For each chunk request it runs the user's setup() once, column() once per X/Z column and
+// the main UI thread. For each chunk request it runs the user's setup() and chunk() once, column() once per X/Z column and
 // block() once per block in it, then builds a face-culled, ambient-occluded mesh.
 importScripts("./noise.js", "./blocks.js");
 
@@ -69,11 +69,12 @@ function createQueryLibrary(worldSeed) {
 }
 
 /**
- * The user's code declares setup(), column() and block(). They see the shared variable object as `v`
+ * The user's code declares setup(), chunk(), column() and block(). They see the shared variable object as `v`
  * (or `variable`), plus the `math` and `query` (`q`) libraries. Their `v` is rebound with bind():
- * setup() runs once on a base object, then every column gets a copy of it with v.originx/v.originz
- * set, and column() and block() run on that copy (block() with v.originy set as well).
- * Code without any of the three functions is treated as the body of block().
+ * setup() and then chunk() run once on a base object (chunk() with v.chunkx/v.chunkz set), then every column
+ * gets a copy of it with v.originx/v.originz set, and column() and block() run on that copy (block() with
+ * v.originy set as well).
+ * Code without any of the four functions is treated as the body of block().
  */
 function compileScript(source) {
   const build = (body) =>
@@ -89,6 +90,7 @@ function compileScript(source) {
 
       return {
         setup: typeof setup === "function" ? setup : null,
+        chunk: typeof chunk === "function" ? chunk : null,
         column: typeof column === "function" ? column : null,
         block: typeof block === "function" ? block : null,
         bind: (object) => {
@@ -99,7 +101,7 @@ function compileScript(source) {
     );
 
   try {
-    const hasFunctions = /\bfunction\s+(setup|column|block)\s*\(/.test(source);
+    const hasFunctions = /\bfunction\s+(setup|chunk|column|block)\s*\(/.test(source);
     return build(hasFunctions ? source : `function block() {\n${source}\n}`);
   } catch (error) {
     throw new Error(`Script: ${error.message}`);
@@ -117,6 +119,15 @@ const isOpaque = (block) => block >>> 24 === 255;
 
 /** A face is drawn unless it is hidden by an opaque neighbor, or by an identical transparent one (water inside water). */
 const isFaceVisible = (block, neighbor) => neighbor === 0 || (!isOpaque(neighbor) && (isOpaque(block) || block !== neighbor));
+
+/**
+ * Blocks with a separate side color (see blocks.js), keyed by their packed top color. A script color that
+ * exactly matches such a block's top color is drawn with the same sides.
+ */
+const SIDED_BLOCKS = new Map();
+for (const { color, side, opacity } of Object.values(BLOCKS)) {
+  if (side && opacity === undefined) SIDED_BLOCKS.set(packBlock(color[0], color[1], color[2]), side);
+}
 
 /**
  * Convert a script result to a packed block, 0 being air.
@@ -160,6 +171,13 @@ function generateBlocks(source, worldSeed, chunkX, chunkZ, yMin, height) {
     const base = {};
     script.bind(base);
     script.setup?.();
+
+    stage = "Chunk";
+    const chunkOriginX = chunkX * CHUNK_SIZE;
+    const chunkOriginZ = chunkZ * CHUNK_SIZE;
+    Object.assign(base, { chunkx: chunkX, chunkz: chunkZ, originx: chunkOriginX, originz: chunkOriginZ, worldx: chunkOriginX, worldz: chunkOriginZ });
+    // Only an explicit `return false` skips the chunk; no return value generates it.
+    if (script.chunk && script.chunk() === false) return blocks;
 
     for (let px = 0; px < PAD_XZ; px++) {
       const worldX = chunkX * CHUNK_SIZE + px - 1;
@@ -215,10 +233,8 @@ const AO_BRIGHTNESS = [0.5, 0.68, 0.84, 1];
 function buildFaceTable(padY) {
   const stride = [PAD_XZ * padY, 1, padY]; // index delta per +1 along x, y, z
 
-  return FACE_DEFS.map(({ axis, sign, u, v, shade }) => ({
-    shade,
-    neighborOffset: sign * stride[axis],
-    corners: CORNERS.map(([cu, cv]) => {
+  return FACE_DEFS.map(({ axis, sign, u, v, shade }) => {
+    const corners = CORNERS.map(([cu, cv]) => {
       const vertex = [0, 0, 0];
       vertex[axis] = sign > 0 ? 1 : 0;
       vertex[u] = cu;
@@ -226,9 +242,18 @@ function buildFaceTable(padY) {
 
       const du = (cu ? 1 : -1) * stride[u];
       const dv = (cv ? 1 : -1) * stride[v];
-      return { vertex, side1: sign * stride[axis] + du, side2: sign * stride[axis] + dv, diagonal: sign * stride[axis] + du + dv };
-    }),
-  }));
+      return { vertex, partner: -1, side1: sign * stride[axis] + du, side2: sign * stride[axis] + dv, diagonal: sign * stride[axis] + du + dv };
+    });
+
+    // On a side face, each corner's partner is the one straight above or below it.
+    if (axis !== 1) {
+      corners.forEach((corner) => {
+        corner.partner = corners.findIndex((other) => other.vertex[1] !== corner.vertex[1] && other.vertex[0] === corner.vertex[0] && other.vertex[2] === corner.vertex[2]);
+      });
+    }
+
+    return { axis, sign, shade, neighborOffset: sign * stride[axis], corners };
+  });
 }
 
 /** Growable geometry arrays for one mesh. Opaque meshes store RGB vertex colors, transparent ones RGBA. */
@@ -277,6 +302,7 @@ function buildMesh(blocks, height, yMin) {
   const transparent = new MeshBuffer(4);
 
   const ao = new Array(4);
+  const cornerBrightness = new Array(4);
 
   for (let x = 1; x <= CHUNK_SIZE; x++) {
     for (let z = 1; z <= CHUNK_SIZE; z++) {
@@ -289,6 +315,7 @@ function buildMesh(blocks, height, yMin) {
         const red = (block >>> 16) & 255;
         const green = (block >>> 8) & 255;
         const blue = block & 255;
+        const sided = SIDED_BLOCKS.get(block);
         const buffer = isOpaque(block) ? solid : transparent;
         const colorSize = buffer.colorSize;
 
@@ -296,9 +323,7 @@ function buildMesh(blocks, height, yMin) {
           const neighbor = index + face.neighborOffset;
           if (!isFaceVisible(block, blocks[neighbor])) continue;
 
-          buffer.reserve();
-          const { positions, colors, faceColors, indices, vertexCount, indexCount } = buffer;
-
+          // Ambient occlusion brightness per corner.
           for (let c = 0; c < 4; c++) {
             const corner = face.corners[c];
             const side1 = isOpaque(blocks[index + corner.side1]) ? 1 : 0;
@@ -306,33 +331,66 @@ function buildMesh(blocks, height, yMin) {
             const diagonal = isOpaque(blocks[index + corner.diagonal]) ? 1 : 0;
             const level = side1 && side2 ? 0 : 3 - (side1 + side2 + diagonal);
             ao[c] = level;
-
-            const brightness = face.shade * AO_BRIGHTNESS[level];
-            const o = (vertexCount + c) * 3;
-            positions[o] = x - 1 + corner.vertex[0];
-            positions[o + 1] = yMin + py - 1 + corner.vertex[1];
-            positions[o + 2] = z - 1 + corner.vertex[2];
-
-            const co = (vertexCount + c) * colorSize;
-            colors[co] = red * brightness;
-            colors[co + 1] = green * brightness;
-            colors[co + 2] = blue * brightness;
-            if (colorSize === 4) colors[co + 3] = block >>> 24;
+            cornerBrightness[c] = face.shade * AO_BRIGHTNESS[level];
           }
 
-          // Split the quad along the diagonal with the smaller AO difference to avoid shading seams.
-          const v0 = vertexCount;
-          const faceOffset = (vertexCount / 4) * 3;
-          faceColors[faceOffset] = red;
-          faceColors[faceOffset + 1] = green;
-          faceColors[faceOffset + 2] = blue;
-          if (ao[0] + ao[2] >= ao[1] + ao[3]) {
-            indices.set([v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3], indexCount);
-          } else {
-            indices.set([v0 + 1, v0 + 2, v0 + 3, v0 + 1, v0 + 3, v0], indexCount);
+          // A block with a side color draws its bottom in that color and its sides as two stacked quads.
+          const splitSide = sided !== undefined && face.axis !== 1;
+          const segmentCount = splitSide ? 2 : 1;
+          for (let segment = 0; segment < segmentCount; segment++) {
+            let y0 = 0;
+            let y1 = 1;
+            let r = red;
+            let g = green;
+            let b = blue;
+            if (sided !== undefined && (splitSide ? segment === 0 : face.sign < 0)) [r, g, b] = sided;
+            if (splitSide) {
+              if (segment === 0) y1 = 1 - SIDE_STRIP_HEIGHT;
+              else y0 = 1 - SIDE_STRIP_HEIGHT;
+            }
+
+            buffer.reserve();
+            const { positions, colors, faceColors, indices, vertexCount, indexCount } = buffer;
+
+            for (let c = 0; c < 4; c++) {
+              const corner = face.corners[c];
+              const isTop = corner.vertex[1] === 1;
+              const y = isTop ? y1 : y0;
+
+              let brightness = cornerBrightness[c];
+              if (corner.partner >= 0) {
+                const partnerBrightness = cornerBrightness[corner.partner];
+                const bottom = isTop ? partnerBrightness : brightness;
+                const top = isTop ? brightness : partnerBrightness;
+                brightness = bottom + (top - bottom) * y;
+              }
+
+              const o = (vertexCount + c) * 3;
+              positions[o] = x - 1 + corner.vertex[0];
+              positions[o + 1] = yMin + py - 1 + y;
+              positions[o + 2] = z - 1 + corner.vertex[2];
+
+              const co = (vertexCount + c) * colorSize;
+              colors[co] = r * brightness;
+              colors[co + 1] = g * brightness;
+              colors[co + 2] = b * brightness;
+              if (colorSize === 4) colors[co + 3] = block >>> 24;
+            }
+
+            // Split the quad along the diagonal with the smaller AO difference to avoid shading seams.
+            const v0 = vertexCount;
+            const faceOffset = (vertexCount / 4) * 3;
+            faceColors[faceOffset] = r;
+            faceColors[faceOffset + 1] = g;
+            faceColors[faceOffset + 2] = b;
+            if (ao[0] + ao[2] >= ao[1] + ao[3]) {
+              indices.set([v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3], indexCount);
+            } else {
+              indices.set([v0 + 1, v0 + 2, v0 + 3, v0 + 1, v0 + 3, v0], indexCount);
+            }
+            buffer.vertexCount += 4;
+            buffer.indexCount += 6;
           }
-          buffer.vertexCount += 4;
-          buffer.indexCount += 6;
         }
       }
     }
@@ -352,11 +410,13 @@ const EDGE_SIDES = [
 /**
  * Blocks on the chunk's four vertical sides whose face the mesher culled because of the neighbor
  * across the border. The main thread builds a cross-section from this only while the neighboring
- * chunk isn't on screen. Layout: [side][along][y], 0 = no face.
+ * chunk isn't on screen. Layout: [side][along][y], 0 = no face. For blocks with a side color, `edges`
+ * holds that side color and `tops` the color of the strip along the top of the face (0 = no strip).
  */
 function buildEdgeFaces(blocks, height) {
   const padY = height + 2;
   const edges = new Uint32Array(4 * CHUNK_SIZE * height);
+  const tops = new Uint32Array(edges.length);
 
   EDGE_SIDES.forEach((side, sideIndex) => {
     for (let along = 0; along < CHUNK_SIZE; along++) {
@@ -368,12 +428,16 @@ function buildEdgeFaces(blocks, height) {
       for (let y = 0; y < height; y++) {
         const block = blocks[columnStart + y + 1];
         const neighbor = blocks[neighborStart + y + 1];
-        if (block !== 0 && neighbor !== 0 && !isFaceVisible(block, neighbor)) edges[outStart + y] = block;
+        if (block !== 0 && neighbor !== 0 && !isFaceVisible(block, neighbor)) {
+          const sided = SIDED_BLOCKS.get(block);
+          edges[outStart + y] = sided ? packBlock(sided[0], sided[1], sided[2]) : block;
+          if (sided) tops[outStart + y] = block;
+        }
       }
     }
   });
 
-  return edges;
+  return { edges, tops };
 }
 
 self.onmessage = (event) => {
@@ -384,7 +448,7 @@ self.onmessage = (event) => {
     const height = yMax - yMin + 1;
     const blocks = generateBlocks(code, worldSeed, chunkX, chunkZ, yMin, height);
     const { solid, transparent } = buildMesh(blocks, height, yMin);
-    const edges = buildEdgeFaces(blocks, height);
+    const { edges, tops } = buildEdgeFaces(blocks, height);
 
     self.postMessage(
       {
@@ -400,6 +464,8 @@ self.onmessage = (event) => {
         transparentColors: transparent.colors,
         transparentIndices: transparent.indices,
         edges,
+        edgeTops: tops,
+        stripHeight: SIDE_STRIP_HEIGHT,
         elapsed: performance.now() - startTime,
       },
       [
@@ -411,6 +477,7 @@ self.onmessage = (event) => {
         transparent.colors.buffer,
         transparent.indices.buffer,
         edges.buffer,
+        tops.buffer,
       ]
     );
   } catch (error) {

@@ -4,6 +4,10 @@
 // color:   [r, g, b], each 0-255
 // opacity: optional, 0-1 (default 1). Anything below 1 is drawn as a transparent block.
 //
+// side:    optional [r, g, b] for blocks that look different on the sides. `color` is then the top, the
+//          sides and bottom use `side`, and the top SIDE_STRIP_HEIGHT of every side keeps the `color`
+//          (like the grass overhang in Minecraft). Only for opaque blocks.
+//
 // Names are case-insensitive and the "minecraft:" prefix is optional ("stone" works too).
 // Add your own entries here to use custom names.
 const BLOCKS = {
@@ -20,7 +24,7 @@ const BLOCKS = {
   "minecraft:coarse_dirt": { color: [119, 85, 59] },
   "minecraft:podzol": { color: [91, 63, 24] },
   "minecraft:mycelium": { color: [111, 99, 105] },
-  "minecraft:grass_block": { color: [95, 159, 53] },
+  "minecraft:grass_block": { color: [95, 159, 53], side: [134, 96, 67] },
   "minecraft:sand": { color: [219, 207, 163] },
   "minecraft:red_sand": { color: [190, 102, 33] },
   "minecraft:sandstone": { color: [216, 203, 155] },
@@ -66,6 +70,9 @@ const BLOCKS = {
   "minecraft:water": { color: [63, 118, 228], opacity: 0.6 },
   "minecraft:lava": { color: [207, 92, 15] },
 };
+
+// Fraction of a side face, measured from the top, that uses the top color for blocks with a `side` color.
+const SIDE_STRIP_HEIGHT = 0.25;
 
 // Names that mean "no block", same as returning a falsy value.
 const AIR_BLOCKS = new Set(["minecraft:air", "minecraft:cave_air", "minecraft:void_air"]);

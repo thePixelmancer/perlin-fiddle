@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta
       name="description"
       content="Perlin Fiddle - Create Minecraft terrain, biomes, and procedural worlds with visual Perlin noise editor. Perfect for addon makers, mod developers, and educators." />
@@ -11,7 +11,8 @@
       content="Minecraft, procedural generation, terrain generator, Perlin noise, addon development, mod maker, world builder, noise visualizer, JavaScript, educational" />
     <meta name="author" content="Perlin Fiddle" />
     <meta name="robots" content="index, follow" />
-    <meta name="theme-color" content="#111827" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#232b32" />
     <link rel="canonical" href="https://thepixelmancer.github.io/perlin-fiddle/" />
 
     <!-- Open Graph / Social Media -->
@@ -92,213 +93,230 @@
       }
     </script>
   </head>
-  <body class="bg-gray-900">
-    <div id="main" class="flex flex-col md:flex-row md:h-screen bg-gray-900 text-gray-200 gap-3 p-3">
-      <div id="left-panel" class="flex flex-col gap-3 flex-1">
-        <div id="canvas" class="relative w-full flex-1 min-h-[400px] rounded-md bg-gray-700 overflow-hidden">
-          <div class="absolute inset-0 w-full h-full">
-            <!-- three.js canvas will be inserted here -->
-          </div>
-          <div id="hud-info" class="absolute top-2 left-2 text-xs font-mono text-white whitespace-pre pointer-events-none drop-shadow"></div>
-          <div id="hud-status" class="absolute bottom-2 right-3 text-right text-sm text-white pointer-events-none drop-shadow"></div>
+  <body class="h-dvh overflow-hidden bg-app-shell text-gray-200 antialiased [-webkit-tap-highlight-color:transparent]">
+    <div id="main" class="flex h-dvh flex-col pt-[env(safe-area-inset-top)]">
+      <!-- TOP BAR -->
+      <header id="topbar" class="flex h-12 shrink-0 items-center gap-2 overflow-x-auto border-b border-app-line bg-app-surface px-2 md:px-3">
+        <div class="hidden shrink-0 items-center gap-2 pr-1 sm:flex">
+          <img src="favicon.png" alt="" class="size-5 rounded-sm" />
+          <span class="hidden text-sm font-semibold tracking-tight text-gray-100 md:inline">Perlin Fiddle</span>
         </div>
-        <div id="controls" class="flex flex-col gap-3 bg-gray-800 rounded-md p-3 text-xs md:text-sm">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="text-gray-400">Camera:</span>
-            <div class="inline-flex rounded-md overflow-hidden outline-1 outline-gray-700 [&>button]:px-3 [&>button]:py-1 [&>button]:bg-gray-900 [&>button:hover]:bg-gray-700 [&>button]:transition-colors">
-              <button type="button" id="view-top" data-view="top">Top</button>
-              <button type="button" id="view-side" data-view="side">Side</button>
-              <button type="button" id="view-free" data-view="free">Free</button>
-            </div>
-            <button
-              type="button"
-              id="projection-toggle"
-              class="px-3 py-1 rounded-md bg-gray-900 outline-1 outline-gray-700 hover:bg-gray-700 transition-colors">
-              Perspective
-            </button>
-            <span id="view-hint" class="text-gray-500 ml-auto"></span>
-          </div>
-        </div>
-      </div>
-      <div id="right-panel" class="flex flex-col bg-gray-800 flex-1 rounded-md">
-        <div id="tabs" class="flex border-b border-gray-700">
-          <button
-            data-tab="editor"
-            class="flex-1 tab-button py-3 text-sm font-medium text-cyan-400 border-b-2 border-cyan-400 hover:text-gray-300 focus:outline-none flex items-center justify-center gap-2">
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M14.25 9.75 16.5 12l-2.25 2.25m-4.5 0L7.5 12l2.25-2.25M6 20.25h12A2.25 2.25 0 0 0 20.25 18V6A2.25 2.25 0 0 0 18 3.75H6A2.25 2.25 0 0 0 3.75 6v12A2.25 2.25 0 0 0 6 20.25Z" />
+        <span class="hidden h-5 w-px shrink-0 bg-app-line sm:block"></span>
+        <div class="flex items-center gap-1.5">
+          <button id="run-button" type="button" class="btn btn-primary" title="Run the script (Shift+Enter)">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-4 shrink-0">
+              <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11-6.86a1 1 0 0 0 0-1.7l-11-6.86A1 1 0 0 0 8 5.14Z" />
             </svg>
-            <span>Molang Editor</span>
-          </button>
-          <button
-            data-tab="settings"
-            class="flex-1 tab-button py-3 text-sm font-medium text-gray-400 border-b-2 border-transparent hover:text-gray-300 focus:outline-none flex items-center justify-center gap-2">
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75" />
-            </svg>
-            <span>Settings</span>
-          </button>
-          <button
-            data-tab="documentation"
-            class="flex-1 tab-button py-3 text-sm font-medium text-gray-400 border-b-2 border-transparent hover:text-gray-300 focus:outline-none flex items-center justify-center gap-2">
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" />
-            </svg>
-
-            <span>Documentation</span>
-          </button>
-        </div>
-        <!-- CODE MIRROR -->
-        <div id="code-input" class="flex-1 min-h-0 order-last md:order-none">
-          <div class="h-full flex flex-col">
-            <div class="flex-1 min-h-0 flex flex-col">
-              <div class="flex items-center justify-between px-3 py-1 text-xs text-gray-400 bg-gray-900 border-b border-gray-700">
-                <span>Script <span class="text-gray-500">· setup() once · column() per X/Z column · block() per block</span></span>
-                <button
-                  type="button"
-                  id="copy-script-button"
-                  title="Copy the code minified and without comments"
-                  class="flex items-center gap-1 px-2 py-0.5 rounded bg-gray-800 outline-1 outline-gray-700 hover:outline-gray-500 hover:text-gray-200 active:scale-95 transition-all">
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-3.5">
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      d="M8.25 7.5V6.108c0-1.135.845-2.098 1.976-2.192.373-.03.748-.057 1.123-.08M15.75 18H18a2.25 2.25 0 0 0 2.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 0 0-1.123-.08M15.75 18.75v-1.875a3.375 3.375 0 0 0-3.375-3.375h-1.5a1.125 1.125 0 0 1-1.125-1.125v-1.5A3.375 3.375 0 0 0 6.375 7.5H5.25m11.9-3.664A2.251 2.251 0 0 0 15 2.25h-1.5a2.251 2.251 0 0 0-2.15 1.586m5.8 0c.065.21.1.433.1.664v.75h-6V4.5c0-.231.035-.454.1-.664M6.75 7.5H4.875c-.621 0-1.125.504-1.125 1.125v12c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V16.5a9 9 0 0 0-9-9Z" />
-                  </svg>
-                  <span>Copy</span>
-                </button>
-              </div>
-              <div id="code-editor" class="flex-1 min-h-0 overflow-auto"></div>
-            </div>
-          </div>
-        </div>
-        <!-- SETTINGS TAB -->
-        <div id="settings" class="hidden flex-1 min-h-0 overflow-auto p-4 text-xs md:text-sm order-last md:order-none">
-          <h2 class="text-cyan-300 font-semibold mb-2">World</h2>
-          <div class="grid grid-cols-2 gap-3 mb-6">
-            <label class="flex flex-col gap-1">
-              World Seed
-              <input
-                type="number"
-                id="worldSeedInput"
-                value="0"
-                step="1"
-                class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors w-full" />
-            </label>
-            <label class="flex flex-col gap-1">
-              Render Distance (blocks)
-              <input
-                type="number"
-                id="renderDistanceInput"
-                min="16"
-                max="384"
-                step="16"
-                value="128"
-                class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors w-full" />
-            </label>
-            <label class="flex flex-col gap-1">
-              Min Y
-              <input
-                type="number"
-                id="yMinInput"
-                value="-64"
-                step="16"
-                class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors w-full" />
-            </label>
-            <label class="flex flex-col gap-1">
-              Max Y
-              <input
-                type="number"
-                id="yMaxInput"
-                value="319"
-                step="16"
-                class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors w-full" />
-            </label>
-          </div>
-          <h2 class="text-cyan-300 font-semibold mb-2">Grid</h2>
-          <div class="grid grid-cols-2 gap-3">
-            <label class="flex flex-col gap-1">
-              Grid Size (0 = off)
-              <input
-                type="number"
-                id="gridSizeInput"
-                min="0"
-                max="512"
-                value="16"
-                class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors w-full" />
-            </label>
-            <label class="flex flex-col gap-1">
-              Grid Y
-              <input
-                type="number"
-                id="gridYInput"
-                value="64"
-                step="1"
-                class="bg-gray-900 text-amber-50 border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors w-full" />
-            </label>
-            <label class="flex flex-col gap-1">
-              Grid Color
-              <input
-                type="color"
-                id="gridColorInput"
-                value="#ffffff"
-                class="bg-gray-900 h-[30px] border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-cyan-700 transition-colors w-full" />
-            </label>
-          </div>
-        </div>
-        <!-- DOCUMENTATION TAB -->
-        <div
-          id="documentation"
-          class="[&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-gray-900 [&::-webkit-scrollbar-thumb]:bg-gray-600 [&::-webkit-scrollbar-thumb]:rounded-full hidden flex-1 overflow-auto bg-gray-800"></div>
-        <div id="button-group" class="flex flex-wrap gap-3 p-3 text-xs md:text-base order-first md:order-none [&>*]:flex-1 md:[&>*]:flex-none">
-          <button
-            id="run-button"
-            class="bg-cyan-600 hover:bg-cyan-700 active:scale-95 focus:outline-none rounded-md p-2 transition-all duration-150 ease-out hover:shadow-lg active:shadow-inner flex items-center gap-2">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-6">
-              <path
-                fill-rule="evenodd"
-                d="M2.25 12c0-5.385 4.365-9.75 9.75-9.75s9.75 4.365 9.75 9.75-4.365 9.75-9.75 9.75S2.25 17.385 2.25 12Zm14.024-.983a1.125 1.125 0 0 1 0 1.966l-5.603 3.113A1.125 1.125 0 0 1 9 15.113V8.887c0-.857.921-1.4 1.671-.983l5.603 3.113Z"
-                clip-rule="evenodd" />
-            </svg>
-
             <span>Run</span>
+            <kbd class="hidden rounded bg-black/25 px-1 font-mono text-[10px] leading-4 text-white/75 lg:inline-block">Shift+Enter</kbd>
           </button>
-          <button
-            id="share-button"
-            class="bg-gray-900 outline-1 outline-gray-700 hover:outline-gray-500 active:scale-95 rounded-md p-2 transition-all duration-150 ease-out hover:shadow-lg active:shadow-inner flex items-center gap-2">
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
+          <button type="button" id="pause-button" class="btn" data-state="running" disabled>
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-4 shrink-0 icon-pause">
+              <path d="M7 4.5A1.5 1.5 0 0 1 8.5 3h1A1.5 1.5 0 0 1 11 4.5v15A1.5 1.5 0 0 1 9.5 21h-1A1.5 1.5 0 0 1 7 19.5v-15Zm6 0A1.5 1.5 0 0 1 14.5 3h1A1.5 1.5 0 0 1 17 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-1a1.5 1.5 0 0 1-1.5-1.5v-15Z" />
+            </svg>
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-4 shrink-0 icon-resume">
+              <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11-6.86a1 1 0 0 0 0-1.7l-11-6.86A1 1 0 0 0 8 5.14Z" />
+            </svg>
+            <span class="max-sm:sr-only">Pause</span>
+          </button>
+        </div>
+        <span class="hidden h-5 w-px shrink-0 bg-app-line sm:block"></span>
+        <div class="relative shrink-0">
+          <select id="exampleSelect" class="btn cursor-pointer appearance-none pr-7 sm:pr-7 [&>option]:bg-app-surface" aria-label="Load an example">
+            <option value="">Examples…</option>
+          </select>
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="pointer-events-none absolute top-1/2 right-2 size-3 -translate-y-1/2 text-gray-400">
+            <path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
+          </svg>
+        </div>
+        <div class="ml-auto flex items-center gap-1.5">
+          <button id="share-button" type="button" class="btn btn-ghost" title="Copy a link that contains your code">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" class="size-4 shrink-0">
               <path
                 stroke-linecap="round"
                 stroke-linejoin="round"
-                d="M8.25 7.5V6.108c0-1.135.845-2.098 1.976-2.192.373-.03.748-.057 1.123-.08M15.75 18H18a2.25 2.25 0 0 0 2.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 0 0-1.123-.08M15.75 18.75v-1.875a3.375 3.375 0 0 0-3.375-3.375h-1.5a1.125 1.125 0 0 1-1.125-1.125v-1.5A3.375 3.375 0 0 0 6.375 7.5H5.25m11.9-3.664A2.251 2.251 0 0 0 15 2.25h-1.5a2.251 2.251 0 0 0-2.15 1.586m5.8 0c.065.21.1.433.1.664v.75h-6V4.5c0-.231.035-.454.1-.664M6.75 7.5H4.875c-.621 0-1.125.504-1.125 1.125v12c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V16.5a9 9 0 0 0-9-9Z" />
+                d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244" />
             </svg>
             <span>Copy link</span>
           </button>
-          <select
-            id="exampleSelect"
-            class="bg-gray-900 outline-1 outline-gray-700 hover:outline-gray-500 active:scale-[0.98] rounded-md p-2 appearance-none cursor-pointer transition-all duration-150 ease-out hover:shadow-lg active:shadow-inner">
-            <option value="">Load Example...</option>
-          </select>
+          <a
+            href="https://github.com/thePixelmancer/perlin-fiddle"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn-ghost w-8 px-0 sm:px-0 max-sm:hidden"
+            title="Project on GitHub"
+            aria-label="Project on GitHub">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" class="size-4 shrink-0">
+              <path
+                d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+            </svg>
+          </a>
         </div>
+      </header>
+
+      <!-- WORKSPACE -->
+      <div id="workspace" class="flex min-h-0 flex-1 flex-col md:flex-row">
+        <!-- VIEWPORT -->
+        <section id="left-panel" class="relative min-h-0 min-w-0 flex-1">
+          <div id="canvas" class="absolute inset-0 overflow-hidden bg-[#14191e]">
+            <div class="absolute inset-0 w-full h-full">
+              <!-- three.js canvas will be inserted here -->
+            </div>
+            <div id="hud-info" class="pointer-events-none absolute top-3 left-3 whitespace-pre font-mono text-xs text-white [text-shadow:0_1px_3px_rgb(0_0_0_/_0.8)]"></div>
+            <div id="hud-status" class="pointer-events-none absolute top-3 right-3 max-w-[55%] text-right text-sm text-white [text-shadow:0_1px_3px_rgb(0_0_0_/_0.8)]"></div>
+
+            <!-- Floating view toolbar -->
+            <div id="controls" class="absolute bottom-3 left-1/2 z-10 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 rounded-xl border border-app-line bg-app-surface/88 p-1 shadow-[0_8px_24px_rgb(0_0_0_/_0.35)] backdrop-blur-[10px]">
+              <div class="inline-flex rounded-lg bg-black/25 p-0.5" role="group" aria-label="Camera view">
+                <button type="button" id="view-top" class="view-button" data-view="top">Top</button>
+                <button type="button" id="view-side" class="view-button" data-view="side">Side</button>
+                <button type="button" id="view-free" class="view-button" data-view="free">Free</button>
+              </div>
+              <button type="button" id="projection-toggle" class="toolbar-btn" title="Switch between perspective and orthographic projection">
+                Perspective
+              </button>
+              <button type="button" id="camera-reset" class="toolbar-btn w-8 justify-center px-0" title="Reset camera" aria-label="Reset camera">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" class="size-4 shrink-0">
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
+                </svg>
+              </button>
+              <span class="mx-0.5 h-5 w-px shrink-0 bg-app-line"></span>
+              <details id="layers-menu" class="group relative">
+                <summary class="toolbar-btn group-open:bg-app-hover group-open:text-white [&::-webkit-details-marker]:hidden" title="Choose which overlays are drawn">
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" class="size-4 shrink-0">
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M6.429 9.75 2.25 12l4.179 2.25m0-4.5 5.571 3 5.571-3m-11.142 0L2.25 7.5 12 2.25l9.75 5.25-4.179 2.25m0 0L21.75 12l-4.179 2.25m0 0 4.179 2.25L12 21.75 2.25 16.5l4.179-2.25m11.142 0-5.571 3-5.571-3" />
+                  </svg>
+                  <span>Layers</span>
+                </summary>
+                <div class="absolute right-0 bottom-full mb-2 min-w-44 rounded-lg border border-app-line-strong bg-app-surface p-1 shadow-[0_12px_32px_rgb(0_0_0_/_0.5)]">
+                  <label class="menu-item"><input type="checkbox" id="chunkGridInput" checked /> Chunk grid</label>
+                  <label class="menu-item"><input type="checkbox" id="elevationGridInput" checked /> Elevation grid</label>
+                  <label class="menu-item"><input type="checkbox" id="floorPlaneInput" checked /> Floor plane</label>
+                  <label class="menu-item"><input type="checkbox" id="ceilingPlaneInput" checked /> Ceiling plane</label>
+                  <label class="menu-item"><input type="checkbox" id="skyBackgroundInput" checked /> Sky background</label>
+                </div>
+              </details>
+            </div>
+          </div>
+        </section>
+
+        <div id="splitter" class="relative hidden w-px shrink-0 cursor-col-resize bg-app-line after:absolute after:inset-y-0 after:-right-1.5 after:-left-1.5 after:z-20 after:transition-colors hover:after:bg-cyan-500/35 focus-visible:outline-none focus-visible:after:bg-cyan-500/35 [&.is-dragging]:after:bg-cyan-500/35 md:block" role="separator" aria-orientation="vertical" aria-label="Resize panels" tabindex="0"></div>
+
+        <!-- SIDE PANEL -->
+        <aside id="right-panel" class="flex min-h-0 min-w-0 flex-[1.4] flex-col border-t border-app-line bg-app-surface md:w-[var(--panel-width,46%)] md:min-w-80 md:max-w-[75%] md:flex-none md:border-t-0">
+          <div id="tabs" class="flex shrink-0 items-end gap-1 border-b border-app-line bg-app-shell px-2 pt-2" role="tablist">
+            <button data-tab="editor" role="tab" class="tab-button is-active">
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" class="size-4 shrink-0">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M17.25 6.75 22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3-4.5 16.5" />
+              </svg>
+              <span>Script</span>
+            </button>
+            <button data-tab="settings" role="tab" class="tab-button">
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" class="size-4 shrink-0">
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75" />
+              </svg>
+              <span>World</span>
+            </button>
+            <button data-tab="documentation" role="tab" class="tab-button">
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" class="size-4 shrink-0">
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M12 6.042A8.967 8.967 0 0 0 6 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 0 1 6 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 0 1 6-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0 0 18 18a8.967 8.967 0 0 0-6 2.292m0-14.25v14.25" />
+              </svg>
+              <span>Docs</span>
+            </button>
+          </div>
+
+          <!-- CODE MIRROR -->
+          <div id="code-input" class="flex min-h-0 flex-1 flex-col">
+            <div class="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-app-line bg-app-surface pr-2 pl-3 text-xs text-app-muted">
+              <span class="truncate">
+                <span class="text-gray-300 font-medium">script.js</span>
+                <span class="text-gray-500 hidden sm:inline"> · setup() once · column() per X/Z column · block() per block</span>
+              </span>
+              <button type="button" id="copy-script-button" title="Copy the code minified and without comments" class="btn btn-ghost h-6 px-2 text-xs sm:px-2">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" class="size-4 shrink-0">
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M8.25 7.5V6.108c0-1.135.845-2.098 1.976-2.192.373-.03.748-.057 1.123-.08M15.75 18H18a2.25 2.25 0 0 0 2.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 0 0-1.123-.08M15.75 18.75v-1.875a3.375 3.375 0 0 0-3.375-3.375h-1.5a1.125 1.125 0 0 1-1.125-1.125v-1.5A3.375 3.375 0 0 0 6.375 7.5H5.25m11.9-3.664A2.251 2.251 0 0 0 15 2.25h-1.5a2.251 2.251 0 0 0-2.15 1.586m5.8 0c.065.21.1.433.1.664v.75h-6V4.5c0-.231.035-.454.1-.664M6.75 7.5H4.875c-.621 0-1.125.504-1.125 1.125v12c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V16.5a9 9 0 0 0-9-9Z" />
+                </svg>
+                <span>Copy</span>
+              </button>
+            </div>
+            <div id="code-editor" class="flex-1 min-h-0 overflow-auto"></div>
+          </div>
+
+          <!-- SETTINGS TAB -->
+          <div id="settings" class="hidden min-h-0 flex-1 space-y-5 overflow-auto p-4">
+            <section class="rounded-lg border border-app-line bg-app-shell p-3.5">
+              <h2 class="mb-3 text-[11px] font-semibold tracking-wider text-gray-400 uppercase">World</h2>
+              <div class="grid grid-cols-2 gap-3">
+                <label class="field">
+                  <span>Seed</span>
+                  <input type="number" id="worldSeedInput" value="0" step="1" />
+                </label>
+                <label class="field">
+                  <span>Render distance <em>blocks</em></span>
+                  <input type="number" id="renderDistanceInput" min="16" max="1024" step="16" value="512" />
+                </label>
+                <label class="field">
+                  <span>Min Y</span>
+                  <input type="number" id="yMinInput" value="-64" step="16" />
+                </label>
+                <label class="field">
+                  <span>Max Y</span>
+                  <input type="number" id="yMaxInput" value="319" step="16" />
+                </label>
+              </div>
+            </section>
+            <section class="rounded-lg border border-app-line bg-app-shell p-3.5">
+              <h2 class="mb-3 text-[11px] font-semibold tracking-wider text-gray-400 uppercase">Grid overlay</h2>
+              <div class="grid grid-cols-2 gap-3">
+                <label class="field">
+                  <span>Size <em>0 = off</em></span>
+                  <input type="number" id="gridSizeInput" min="0" max="512" value="16" />
+                </label>
+                <label class="field">
+                  <span>Y offset</span>
+                  <input type="number" id="gridYInput" value="64" step="1" />
+                </label>
+                <label class="field">
+                  <span>Color</span>
+                  <input type="color" id="gridColorInput" value="#808080" />
+                </label>
+              </div>
+            </section>
+          </div>
+
+          <!-- DOCUMENTATION TAB -->
+          <div id="documentation" class="hidden min-h-0 flex-1 overflow-auto"></div>
+        </aside>
       </div>
+
+      <!-- STATUS BAR -->
+      <footer id="statusbar" class="box-content flex h-6 shrink-0 items-center gap-4 border-t border-app-line bg-app-surface px-3 pb-[env(safe-area-inset-bottom)] text-xs text-app-muted">
+        <span class="inline-flex min-w-0 items-center gap-1.5 truncate">
+          <span id="status-dot" class="size-2 shrink-0 rounded-full bg-[#6b7885] data-[state=running]:bg-emerald-400 data-[state=running]:shadow-[0_0_6px_#34d399] data-[state=paused]:bg-amber-400 data-[state=dirty]:bg-cyan-500" data-state="idle"></span>
+          <span id="script-status" role="status" aria-live="polite">Not run yet</span>
+        </span>
+        <span id="view-hint" class="hidden min-w-0 items-center gap-1.5 truncate md:inline-flex"></span>
+        <span class="ml-auto inline-flex min-w-0 items-center gap-1.5 truncate">
+          <span class="hidden lg:inline">Made by Angelo (Pixelmancer) · MIT</span>
+          <a href="https://thepixelmancer.github.io" target="_blank" rel="noopener noreferrer" class="hover:text-cyan-300 hover:underline">Other tools</a>
+        </span>
+      </footer>
     </div>
-    <footer class="site-footer">
-      <div class="container mx-auto max-w-6xl text-center flex gap-4 items-center justify-center">
-        <span>2026</span>
-        <span>Made by Angelo (Pixelmancer). Licensed under the MIT licence.</span>
-        <a href="https://thepixelmancer.github.io" target="_blank" rel="noopener noreferrer">Other tools</a>
-        <a href="https://github.com/thePixelmancer/perlin-fiddle" target="_blank" rel="noopener noreferrer">Project GitHub</a>
-      </div>
-    </footer>
     <!-- CodeMirror JS -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.2/codemirror.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.2/mode/javascript/javascript.min.js"></script>

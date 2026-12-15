@@ -1,12 +1,13 @@
 .CodeMirror {
-  padding-top: 1em !important;
-  background-color: #1a202c !important;
+  padding-top: 0.5em !important;
+  background-color: #1b2127 !important;
   color: #e2e8f0 !important;
   height: 100% !important;
+  font-size: 13px;
 }
 .CodeMirror-gutters {
-  background-color: #1a202c !important;
-  border-right: 1px solid #2d3748 !important;
+  background-color: #1b2127 !important;
+  border-right: 1px solid #2c363f !important;
 }
 .CodeMirror-linenumber {
   color: #4a5568 !important;
