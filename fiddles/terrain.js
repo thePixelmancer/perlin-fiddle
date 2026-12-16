@@ -1,6 +1,8 @@
 // Basic 3D terrain: layered noise sets the surface height of every column,
 // rivers are carved into it, and the script fills each block by its depth.
 
+export const TERRAIN = { setup, column, blocks };
+
 function setup() {
   v.sea_y = 62;
   v.scale = 0.005;
@@ -46,9 +48,10 @@ function column() {
     : v.elevation < 0.55 ? 0.6 - (v.elevation - 0.35) * 2.5 * 0.2
     : v.elevation < 0.75 ? 0.3 - (v.elevation - 0.55) * 5 * 0.1
     : 0.8 + (v.elevation - 0.75) * 4;
+  return 1;
 }
 
-function block() {
+function blocks() {
   v.depth = v.height - v.originy; // blocks below the surface
 
   // Water above low ground, surface colors, darker subsurface, then stone.

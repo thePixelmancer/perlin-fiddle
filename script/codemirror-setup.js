@@ -36,13 +36,14 @@ const customHints = [
   { text: "v.chunkx", displayText: "chunkx - Chunk X index, available in chunk() and later" },
   { text: "v.chunkz", displayText: "chunkz - Chunk Z index, available in chunk() and later" },
   { text: "v.originx", displayText: "originx - Column/block X position (chunk corner in chunk())" },
-  { text: "v.originy", displayText: "originy - Block Y position (up), block() only" },
+  { text: "v.originy", displayText: "originy - Block Y position (up), blocks() only" },
   { text: "v.originz", displayText: "originz - Column/block Z position (chunk corner in chunk())" },
-  { text: "return false;", displayText: "return false - Skip this chunk or column (in chunk() or column())" },
-  { text: "function setup() {\n  \n}", displayText: "function setup() - Runs once per chunk, set constants on v" },
-  { text: "function chunk() {\n  \n}", displayText: "function chunk() - Runs once per chunk, after setup()" },
-  { text: "function column() {\n  \n}", displayText: "function column() - Runs once per X/Z column" },
-  { text: "function block() {\n  \n}", displayText: "function block() - Runs for every block, returns the block" },
+  { text: "return false;", displayText: "return false - Skip this chunk (in chunk())" },
+  { text: "return 0;", displayText: "return 0 - Skip this column (column() must return 1 or 0)" },
+  { text: "export const TERRAIN = {\n  setup() {\n    \n  },\n  column() {\n    \n    return 1;\n  },\n  blocks() {\n    \n  },\n};", displayText: "export const TERRAIN - Terrain as functions (JavaScript)" },
+  { text: 'export const TERRAIN = {\n  setup: ["v.height = 64;"],\n  column: ["return 1;"],\n  blocks: [\n    { condition: "v.originy <= v.height", places_block: "minecraft:stone" },\n  ],\n};', displayText: "export const TERRAIN - Terrain as Molang text (also works in the game)" },
+  { text: 'chunk() {\n    \n  },', displayText: "chunk() - Runs once per chunk, after setup()" },
+  { text: '{ condition: "v.originy <= v.height", places_block: "minecraft:stone" },', displayText: "{ condition, places_block } - Block rule: the first rule whose condition is true wins" },
   { text: 'return "minecraft:stone";', displayText: 'return "minecraft:stone" - Block by name (see script/blocks.js)' },
   { text: '"minecraft:water"', displayText: "minecraft:water - Transparent water block" },
   { text: "return null;", displayText: "return null - Air (any falsy value is air)" },
@@ -78,47 +79,53 @@ CodeMirror.registerHelper("hint", "javascriptCustom", (cm, options) => {
 });
 
 // Default starting code
-const defaultCode = `// setup(): runs once before generation. Store constants on v and every column starts with a copy of them.
-function setup() {
-  v.sea_level = 62;
-  v.scale = 0.01;
-}
+const defaultCode = `// TERRAIN describes the terrain. Here its parts are functions that run as JavaScript, which is handy
+// for experimenting. To get terrain you can copy into the Minecraft addon, write setup, column and
+// the blocks rules as Molang text instead (see the Terrain Object example).
+export const TERRAIN = {
+  // setup(): runs once per chunk before generation. Store constants on v and every column starts with a copy of them.
+  setup() {
+    v.sea_level = 62;
+    v.scale = 0.01;
+  },
 
-// column(): runs once for every X/Z column, before its blocks are generated.
-// v.originx and v.originz are the column's position. Do the X/Z-only work here
-// (noise, heights, biomes) and store it on v for block().
-// Return false to skip the column entirely.
-function column() {
-  v.height = math.floor(
-    64 + q.noise(v.originx * v.scale, v.originz * v.scale) * 24
-       + q.noise(v.originx * v.scale * 4, v.originz * v.scale * 4) * 4
-  );
-}
+  // column(): runs once for every X/Z column, before its blocks are generated.
+  // v.originx and v.originz are the column's position. Do the X/Z-only work here
+  // (noise, heights, biomes) and store it on v for blocks().
+  // Return 1 to generate the column, or 0 to skip it (it stays empty).
+  column() {
+    v.height = math.floor(
+      64 + q.noise(v.originx * v.scale, v.originz * v.scale) * 24
+         + q.noise(v.originx * v.scale * 4, v.originz * v.scale * 4) * 4
+    );
+    return 1;
+  },
 
-// block(): runs for every block in the column, from the bottom of the world to the top.
-// v is shared with column(); v.originy is the block's height (Y is up).
-// Return a block name like "minecraft:stone" (see script/blocks.js), a { r, g, b } color (0-1)
-// for a custom colored block, any other truthy value for a white block, or a falsy value
-// (null, false...) for air.
-function block() {
-  v.depth = v.height - v.originy; // blocks below the surface
+  // blocks(): runs for every block in the column, from the bottom of the world to the top.
+  // v is shared with column(); v.originy is the block's height (Y is up).
+  // Return a block name like "minecraft:stone" (see script/blocks.js), a { r, g, b } color (0-1)
+  // for a custom colored block, any other truthy value for a white block, or a falsy value
+  // (null, false...) for air.
+  blocks() {
+    v.depth = v.height - v.originy; // blocks below the surface
 
-  // Above the ground: water up to sea level, air otherwise.
-  if (v.depth < 0) {
-    return v.originy <= v.sea_level ? "minecraft:water" : null;
-  }
+    // Above the ground: water up to sea level, air otherwise.
+    if (v.depth < 0) {
+      return v.originy <= v.sea_level ? "minecraft:water" : null;
+    }
 
-  // Per-block variation makes individual voxels easy to see.
-  v.shade = 0.92 + 0.08 * q.noise(v.originx * 0.9 + v.originy * 7.3, v.originz * 0.9);
+    // Per-block variation makes individual voxels easy to see.
+    v.shade = 0.92 + 0.08 * q.noise(v.originx * 0.9 + v.originy * 7.3, v.originz * 0.9);
 
-  if (v.depth === 0) {
-    return v.height <= v.sea_level + 1
-      ? { r: 0.85 * v.shade, g: 0.8 * v.shade, b: 0.55 * v.shade } // sand
-      : { r: 0.3 * v.shade, g: 0.65 * v.shade, b: 0.25 * v.shade }; // grass
-  }
-  if (v.depth < 4) return { r: 0.5 * v.shade, g: 0.35 * v.shade, b: 0.22 * v.shade }; // dirt
-  return { r: 0.5 * v.shade, g: 0.5 * v.shade, b: 0.52 * v.shade }; // stone
-}`;
+    if (v.depth === 0) {
+      return v.height <= v.sea_level + 1
+        ? { r: 0.85 * v.shade, g: 0.8 * v.shade, b: 0.55 * v.shade } // sand
+        : { r: 0.3 * v.shade, g: 0.65 * v.shade, b: 0.25 * v.shade }; // grass
+    }
+    if (v.depth < 4) return { r: 0.5 * v.shade, g: 0.35 * v.shade, b: 0.22 * v.shade }; // dirt
+    return { r: 0.5 * v.shade, g: 0.5 * v.shade, b: 0.52 * v.shade }; // stone
+  },
+};`;
 
 // Code saved before the setup/column/block functions was a column script and a block script,
 // each in its own editor and storage key. The block script kept the original key.
@@ -135,9 +142,23 @@ const indentLines = (code) =>
 /** Turn the old two-script format into one script that declares column() and block(). */
 function combineLegacyScripts(columnCode, blockCode) {
   const functions = [];
-  if (columnCode?.trim()) functions.push(`function column() {\n${indentLines(columnCode.trim())}\n}`);
+  if (columnCode?.trim()) functions.push(`function column() {\n${indentLines(columnCode.trim())}\n  return 1;\n}`);
   functions.push(`function block() {\n${indentLines((blockCode ?? "").trim())}\n}`);
   return functions.join("\n\n");
+}
+
+/**
+ * Code from before TERRAIN is a set of setup/chunk/column/block functions, or a bare block script. When it is
+ * loaded into the editor it gets the TERRAIN object that lists them, with block() renamed to blocks(), so that
+ * saved work and old links keep running. Code that already defines TERRAIN is left alone.
+ */
+function upgradeToTerrain(code) {
+  if (/\bTERRAIN\b/.test(code)) return code;
+
+  const hasFunctions = /\bfunction\s+(setup|chunk|column|block)\s*\(/.test(code);
+  const source = hasFunctions ? code.replace(/\bfunction\s+block\s*\(/, "function blocks(") : `function blocks() {\n${indentLines(code.trim())}\n}`;
+  const names = ["setup", "chunk", "column"].filter((name) => new RegExp(`\\bfunction\\s+${name}\\s*\\(`).test(source));
+  return `export const TERRAIN = { ${[...names, "blocks"].join(", ")} };\n\n${source}`;
 }
 
 function getSaved(key) {
@@ -203,13 +224,13 @@ function loadInitialCode() {
     window.history.replaceState({}, document.title, window.location.pathname);
   }
 
-  if (code !== null) return code;
+  if (code !== null) return upgradeToTerrain(code);
 
   const saved = getSaved(STORAGE_KEY);
-  if (saved !== null) return saved;
+  if (saved !== null) return upgradeToTerrain(saved);
 
   const savedBlock = getSaved(BLOCK_STORAGE_KEY);
-  if (savedBlock !== null) return combineLegacyScripts(getSaved(COLUMN_STORAGE_KEY), savedBlock);
+  if (savedBlock !== null) return upgradeToTerrain(combineLegacyScripts(getSaved(COLUMN_STORAGE_KEY), savedBlock));
 
   return defaultCode;
 }

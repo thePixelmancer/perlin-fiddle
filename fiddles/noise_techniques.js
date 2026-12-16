@@ -2,6 +2,8 @@
 // green = raw noise, orange = absolute, cyan = inverted absolute (ridges),
 // purple = cubed signed noise. The tiles repeat in both directions.
 
+export const TERRAIN = { setup, column, blocks };
+
 function setup() {
   v.tile_size = 128;
   v.frequency = 0.02;
@@ -29,9 +31,10 @@ function column() {
   // A low dark border separates adjacent tiles.
   v.border = v.local_x < 2 || v.local_z < 2;
   v.height = v.border ? v.base_y : math.floor(v.base_y + v.value * v.height_scale);
+    return 1;
 }
 
-function block() {
+function blocks() {
   return v.originy > v.height ? null
     : v.border ? { r: 0.12, g: 0.12, b: 0.15 }
     : v.originy < v.height - 2 ? { r: 0.28, g: 0.28, b: 0.3 }

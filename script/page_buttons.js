@@ -3,11 +3,14 @@ import { copyWithFeedback, flashButton } from "./utils.js";
 
 // Listed explicitly because GitHub Pages cannot serve directory listings.
 const EXAMPLE_FIDDLES = [
+  "benchmark_functions.js",
+  "benchmark_object.js",
   "lunar_surface.js",
   "minecraft_world.js",
   "noise_techniques.js",
   "skylands.js",
   "terrain.js",
+  "terrain_object.js",
   "voronoi.js",
 ];
 
@@ -165,8 +168,9 @@ async function minifyScript(code) {
   if (!code.trim()) return "";
 
   const Terser = await loadTerser();
-  // Code without setup/chunk/column/block functions is a bare block script, so top-level `return` has to parse. Names are kept so the code still reads as the original.
-  const result = await Terser.minify(code, { parse: { bare_returns: true }, mangle: false, format: { comments: false } });
+  // The code is a module (`export const TERRAIN`), so it is parsed as one. It is not compressed: TERRAIN is the
+  // only thing the worker reads, and compressing could drop a `const TERRAIN` that is not exported.
+  const result = await Terser.minify(code, { module: true, compress: false, mangle: false, format: { comments: false } });
   return result.code;
 }
 

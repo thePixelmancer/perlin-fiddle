@@ -14,9 +14,9 @@
       <section class="mb-8">
         <h2 class="text-xl font-semibold text-cyan-300 mb-3">Welcome to Perlin Fiddle</h2>
         <p class="mb-4">
-          A real-time visual editor for procedural generation. Write <code class="text-amber-300">setup()</code>, <code class="text-amber-300">chunk()</code>, <code class="text-amber-300">column()</code> and <code class="text-amber-300">block()</code> functions that decide what every block in a 3D voxel world is, using Perlin noise,
-          mathematics, and custom algorithms, and see the terrain as a Minecraft-style world. You can write either standard JavaScript or
-          Molang-style expressions to create terrain, caves, biomes, and more.
+          A real-time visual editor for procedural generation. Define a <code class="text-amber-300">TERRAIN</code> with <code class="text-amber-300">setup</code>, <code class="text-amber-300">chunk</code>, <code class="text-amber-300">column</code> and <code class="text-amber-300">blocks</code> that decide what every block in a 3D voxel world is, using Perlin noise,
+          mathematics, and custom algorithms, and see the terrain as a Minecraft-style world. Write it as JavaScript functions to experiment, or as
+          Molang text to create terrain, caves, biomes, and more that you can copy into the Minecraft addon.
         </p>
       </section>
 
@@ -53,41 +53,53 @@
       </section>
 
       <section class="mb-8">
-        <h2 class="text-xl font-semibold text-cyan-300 mb-3">        Your Code: setup(), chunk(), column() and block()</h2>
+        <h2 class="text-xl font-semibold text-cyan-300 mb-3">Your Code: TERRAIN with setup, chunk, column and blocks</h2>
         <p class="mb-4">
-                  Your code declares up to four functions. They share the same <code class="text-amber-300">v</code> object, and you can add your own helper
-          functions next to them:
+          Your code defines <code class="text-amber-300">export const TERRAIN = { ... }</code>. It is evaluated once, and what its parts are decides how it runs:
+          <strong>functions</strong> run as JavaScript, so you can experiment freely, while <strong>Molang text</strong> (a string or an array of strings, with
+          <code class="text-amber-300">blocks</code> as a list of rules) is the form that also works in the Minecraft addon (see below). Use one form per
+          TERRAIN, not a mix. You can add your own helper functions next to it. The function form is described here:
         </p>
+        <div class="bg-gray-700 rounded p-4 mb-4">
+          <code class="block text-amber-300 text-xs leading-relaxed"
+            >export const TERRAIN = {<br />
+            &nbsp;&nbsp;setup() { ... },<br />
+            &nbsp;&nbsp;chunk() { ... }, // optional<br />
+            &nbsp;&nbsp;column() { ... },<br />
+            &nbsp;&nbsp;blocks() { ... },<br />
+            };</code
+          >
+        </div>
         <p class="mb-4">
           The examples use Molang-style variables, math and conditional expressions inside JavaScript functions. The editor executes JavaScript,
           not native Molang; loops, block names and RGB object returns are part of this app's JavaScript interface.
         </p>
         <div class="bg-gray-700 rounded p-4 mb-4">
-          <p class="text-sm text-gray-300 mb-2"><strong>function setup()</strong> - runs once per chunk, before any column:</p>
+          <p class="text-sm text-gray-300 mb-2"><strong>setup()</strong> - runs once per chunk, before any column:</p>
           <ul class="text-sm text-gray-300 space-y-1">
             <li>Store constants and settings on <code class="text-amber-300">v</code> (frequencies, sea level, thresholds...)</li>
-            <li>Every column starts with a copy of these values, so <code class="text-amber-300">column()</code> and <code class="text-amber-300">block()</code> can read them</li>
+            <li>Every column starts with a copy of these values, so <code class="text-amber-300">column()</code> and <code class="text-amber-300">blocks()</code> can read them</li>
           </ul>
         </div>
         <div class="bg-gray-700 rounded p-4 mb-4">
-          <p class="text-sm text-gray-300 mb-2"><strong>function chunk()</strong> - runs once per chunk, right after <code class="text-amber-300">setup()</code> and before any column:</p>
+          <p class="text-sm text-gray-300 mb-2"><strong>chunk()</strong> - runs once per chunk, right after <code class="text-amber-300">setup()</code> and before any column:</p>
           <ul class="text-sm text-gray-300 space-y-1">
             <li><code class="text-amber-300">v.chunkx, v.chunkz</code> - The chunk's index. <code class="text-amber-300">v.originx, v.originz</code> are the chunk's lowest X/Z block position</li>
-            <li>Do work that is the same for the whole chunk here (regional noise, biome choice) and store it on <code class="text-amber-300">v</code> for <code class="text-amber-300">column()</code> and <code class="text-amber-300">block()</code></li>
+            <li>Do work that is the same for the whole chunk here (regional noise, biome choice) and store it on <code class="text-amber-300">v</code> for <code class="text-amber-300">column()</code> and <code class="text-amber-300">blocks()</code></li>
             <li><code class="text-amber-300">return false;</code> skips the whole chunk (it stays empty). Any other result, or no return, generates it</li>
           </ul>
         </div>
         <div class="bg-gray-700 rounded p-4 mb-4">
-          <p class="text-sm text-gray-300 mb-2"><strong>function column()</strong> - runs once for every 1x1 X/Z column, before its blocks:</p>
+          <p class="text-sm text-gray-300 mb-2"><strong>column()</strong> - runs once for every 1x1 X/Z column, before its blocks:</p>
           <ul class="text-sm text-gray-300 space-y-1">
             <li><code class="text-amber-300">v.originx, v.originz</code> - The column's position (aliases: <code class="text-amber-300">v.worldx, v.worldz</code>)</li>
             <li>Do everything that depends only on X and Z here: noise, heights, biomes, surface colors. Store results on <code class="text-amber-300">v</code></li>
-            <li><code class="text-amber-300">return false;</code> skips the column (it stays empty). Any other result, or no return, generates it</li>
+            <li><code class="text-amber-300">return 1;</code> generates the column and <code class="text-amber-300">return 0;</code> (or any falsy value) skips it, so it stays empty. A return is required, as in the game</li>
           </ul>
         </div>
         <div class="bg-gray-700 rounded p-4 mb-4">
           <p class="text-sm text-gray-300 mb-2">
-            <strong>function block()</strong> - runs for every block in the column, from the bottom of the world (Min Y) to the top (Max Y):
+            <strong>blocks()</strong> - runs for every block in the column, from the bottom of the world (Min Y) to the top (Max Y):
           </p>
           <ul class="text-sm text-gray-300 space-y-1">
             <li><code class="text-amber-300">v.originy</code> - The block's height (alias: <code class="text-amber-300">v.worldy</code>). Y is up, like in Minecraft</li>
@@ -106,14 +118,36 @@
         <p class="text-sm text-gray-400">
           Only values stored on <code class="text-amber-300">v</code> are shared between the functions; <code class="text-amber-300">const</code> and
           <code class="text-amber-300">let</code> variables stay inside their own function. <code class="text-amber-300">v</code> is a fresh copy of the
-          setup and chunk values for every column, but it carries over from block to block within one column. Code without any of the four functions
-          is treated as the body of <code class="text-amber-300">block()</code>
+          setup and chunk values for every column, but it carries over from block to block within one column.
         </p>
       </section>
 
       <section class="mb-8">
+        <h2 class="text-xl font-semibold text-cyan-300 mb-3">Molang Text Form (works in the Minecraft addon)</h2>
+        <p class="mb-4">
+          When <code class="text-amber-300">setup</code>, <code class="text-amber-300">chunk</code> and <code class="text-amber-300">column</code> are text instead of functions, the same
+          <code class="text-amber-300">TERRAIN</code> can be copied between this fiddle and the terrain engine addon (pick <em>Terrain Object</em> in the examples). Each step is a string,
+          or an array of strings that is joined (so lines can be commented), and it runs as JavaScript here and as Molang in the game:
+        </p>
+        <div class="bg-gray-700 rounded p-4 mb-4">
+          <ul class="text-sm text-gray-300 list-disc pl-5 space-y-1">
+            <li><code class="text-amber-300">setup</code> and optional <code class="text-amber-300">chunk</code> run once per chunk; ending <code class="text-amber-300">chunk</code> with <code class="text-amber-300">return 0;</code> skips the chunk</li>
+            <li><code class="text-amber-300">column</code> runs once per X/Z column; a falsy result skips the column</li>
+            <li><code class="text-amber-300">blocks</code> is a list of <code class="text-amber-300">{ condition, places_block }</code> rules, checked in order for every block: the first <code class="text-amber-300">condition</code> that is true places its <code class="text-amber-300">places_block</code>, otherwise the block is air</li>
+            <li><code class="text-amber-300">block</code> is a block name or an <code class="text-amber-300">{ r, g, b }</code> color (0 to 1). Color rules only exist here: the game build skips them</li>
+            <li>Variables that were never set read as 0, like in Minecraft</li>
+          </ul>
+          <p class="text-xs text-gray-400 mt-2">
+            Stay inside the Molang subset (no <code class="text-amber-300">const</code>, <code class="text-amber-300">===</code>, <code class="text-amber-300">//</code> inside the strings) if the
+            code should also work in the game. The fiddle does not check this, so anything JavaScript is allowed while you experiment. The file has to be self-contained: helpers such as
+            <code class="text-amber-300">fractalNoise</code> are defined in it, not imported
+          </p>
+        </div>
+      </section>
+
+      <section class="mb-8">
         <h2 class="text-xl font-semibold text-cyan-300 mb-3">Returning Blocks</h2>
-        <p class="mb-4">The <code class="text-amber-300">block()</code> function decides what each block is by what it returns:</p>
+        <p class="mb-4">In the function form, <code class="text-amber-300">blocks()</code> decides what each block is by what it returns:</p>
         <div class="bg-gray-700 rounded p-4 mb-4">
           <p class="text-sm text-gray-300 mb-2"><strong>Air (empty block):</strong></p>
           <code class="block text-amber-300 mb-2">return null; // any falsy value: null, undefined, false, 0, or no return at all</code>
@@ -144,7 +178,7 @@
         <h2 class="text-xl font-semibold text-cyan-300 mb-3">Variables & Objects</h2>
         <p class="mb-4">
           Create variables with <code class="text-amber-300">v.name</code> to store and reuse values. Set them in <code class="text-amber-300">setup()</code>, <code class="text-amber-300">chunk()</code> or
-          <code class="text-amber-300">column()</code> to share them with <code class="text-amber-300">block()</code>.
+          <code class="text-amber-300">column()</code> to share them with <code class="text-amber-300">blocks()</code>.
         </p>
         <div class="bg-gray-700 rounded p-4 mb-4">
           <code class="block text-amber-300 mb-2">v.scale = 0.01;</code>
@@ -235,15 +269,18 @@
         <h2 class="text-xl font-semibold text-cyan-300 mb-3">Example: Simple Terrain</h2>
         <div class="bg-gray-700 rounded p-4 mb-4">
           <code class="block text-amber-300 text-xs leading-relaxed"
-            >function setup() {<br />
+            >export const TERRAIN = { setup, column, blocks };<br />
+            <br />
+            function setup() {<br />
             &nbsp;&nbsp;v.scale = 0.005;<br />
             }<br />
             <br />
             function column() {<br />
             &nbsp;&nbsp;v.height = math.floor(64 + q.noise(v.originx * v.scale, v.originz * v.scale) * 30);<br />
+            &nbsp;&nbsp;return 1;<br />
             }<br />
             <br />
-            function block() {<br />
+            function blocks() {<br />
             &nbsp;&nbsp;v.depth = v.height - v.originy; // blocks below the surface<br />
             <br />
             &nbsp;&nbsp;if (v.depth &lt; 0) {<br />
@@ -262,14 +299,14 @@
         <h2 class="text-xl font-semibold text-cyan-300 mb-3">Tips & Best Practices</h2>
         <ul class="list-disc pl-5 space-y-2">
           <li>
-            <code class="text-amber-300">block()</code> runs for every block in a chunk, so keep the Y range as small as you need and return early for blocks that don't need
+            <code class="text-amber-300">blocks()</code> runs for every block in a chunk, so keep the Y range as small as you need and return early for blocks that don't need
             the expensive part
           </li>
           <li>
             Move anything that depends only on X and Z (noise, heights, biomes, colors) into <code class="text-amber-300">column()</code>, which runs once per column instead
             of once per Y level, and constants into <code class="text-amber-300">setup()</code>
           </li>
-          <li>Return <code class="text-amber-300">false</code> from <code class="text-amber-300">column()</code> to skip columns that should stay empty</li>
+          <li>Return <code class="text-amber-300">0</code> from <code class="text-amber-300">column()</code> to skip columns that should stay empty</li>
           <li>Use multiple noise octaves at different scales to create more interesting results (Fractional Brownian Motion)</li>
           <li>Clamp values with <code class="text-amber-300">math.clamp()</code> to prevent out-of-range colors</li>
           <li>Use <code class="text-amber-300">math.lerp()</code> to smoothly blend between two colors based on a condition</li>

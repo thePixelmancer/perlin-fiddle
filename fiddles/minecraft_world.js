@@ -2,6 +2,8 @@
 // Climate fields and a Minecraft-style terrain shape (continentalness, erosion,
 // peaks & valleys, rivers) give each column a surface height and a biome color.
 
+export const TERRAIN = { column, blocks };
+
 function column() {
   v.x = v.originx;
   v.z = v.originz;
@@ -73,9 +75,10 @@ function column() {
   v.temp_eff = math.clamp(v.temp - math.max(0, v.elevation - 0.62) * 1.1, 0, 1);
   v.temp_eff = math.clamp((v.temp_eff - 0.5) * 1.45 + 0.5, 0, 1);
   v.hum_eff = math.clamp(v.humidity + (v.river_mask > 0.35 ? 0.12 : 0), 0, 1);
+    return 1;
 }
 
-function block() {
+function blocks() {
   v.depth = v.height - v.originy; // blocks below the surface
   // Water and subsurface first, then surface colors selected by terrain and climate.
   return v.depth < 0 ? (v.originy <= v.sea_y ? "minecraft:water" : null)

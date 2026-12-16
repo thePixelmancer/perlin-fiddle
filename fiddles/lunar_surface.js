@@ -1,6 +1,8 @@
 // Lunar surface: a jittered Voronoi grid picks where craters sit, and
 // Perlin noise shapes each crater's floor and rim.
 
+export const TERRAIN = { setup, column, blocks };
+
 function setup() {
   v.cell_size = 260; // average spacing between crater seed points
   v.max_radius = 130; // largest a crater can be
@@ -65,9 +67,10 @@ function column() {
   v.blue = v.crater_depth >= 0.75 ? 0.38 - (v.crater_depth - 0.75) * 0.3
     : v.crater_depth >= 0.38 ? 0.65 - (v.crater_depth - 0.38) * 0.4
     : v.crater_depth >= 0.3 ? 0.82 : 0.72 + v.sea_texture * 0.2;
+  return 1;
 }
 
-function block() {
+function blocks() {
   // Solid rock below the surface, vacuum above.
   return v.originy > v.height ? null
     : v.originy == v.height ? { r: v.red, g: v.green, b: v.blue }

@@ -1,6 +1,8 @@
 // Grid-based Voronoi: each blob/cell is a flat-topped plateau with its own
 // height and color.
 
+export const TERRAIN = { setup, column, blocks };
+
 function setup() {
   v.cell_size = 120;
 }
@@ -42,8 +44,9 @@ function column() {
   v.g = q.noise(v.closest_x * 23.91 + 1.3, v.closest_z * 11.4 + 8.7) * 0.5 + 0.5;
   v.b = q.noise(v.closest_x * 7.57 + 6.6, v.closest_z * 19.2 + 2.1) * 0.5 + 0.5;
   v.cell_height = math.floor(30 + (q.noise(v.closest_x * 5.3 + 2.4, v.closest_z * 9.1 + 7.7) * 0.5 + 0.5) * 60);
+    return 1;
 }
 
-function block() {
+function blocks() {
   return v.originy <= v.cell_height ? { r: v.r, g: v.g, b: v.b } : null;
 }

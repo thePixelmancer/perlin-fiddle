@@ -1,7 +1,7 @@
 // Runs in a dedicated Worker thread so heavy per-chunk generation never blocks
-// the main UI thread. For each chunk request it runs the user's setup() and chunk() once, column() once per X/Z column and
-// block() once per block in it, then builds a face-culled, ambient-occluded mesh.
-importScripts("./noise.js", "./blocks.js");
+// the main UI thread. For each chunk request it runs the TERRAIN setup and chunk steps once, column once per X/Z column and
+// blocks once per block in it, then builds a face-culled, ambient-occluded mesh.
+importScripts("./noise.js", "./blocks.js", "./terrain-object.js");
 
 // Silence user console output; it would otherwise flood the devtools console once per block.
 self.console = { log() {}, error() {}, warn() {}, info() {} };
@@ -69,16 +69,23 @@ function createQueryLibrary(worldSeed) {
 }
 
 /**
- * The user's code declares setup(), chunk(), column() and block(). They see the shared variable object as `v`
- * (or `variable`), plus the `math` and `query` (`q`) libraries. Their `v` is rebound with bind():
- * setup() and then chunk() run once on a base object (chunk() with v.chunkx/v.chunkz set), then every column
- * gets a copy of it with v.originx/v.originz set, and column() and block() run on that copy (block() with
- * v.originy set as well).
- * Code without any of the four functions is treated as the body of block().
+ * The user's code defines `TERRAIN` (written `export const TERRAIN = { ... }` so it can be shared with the addon).
+ * It is evaluated once to read that object, and its shape says how to run it:
+ * - setup, chunk and column are functions and blocks is a function: they run as they are.
+ * - setup, chunk and column are Molang text (a string or an array of strings) and blocks is a list of
+ *   { condition, places_block } rules: see flattenTerrain(), which turns them into the same functions.
+ * Either way they see the shared variable object as `v` (or `variable`), plus the `math` and `query` (`q`)
+ * libraries. Their `v` is rebound with bind(): setup() and then chunk() run once on a base object (chunk() with
+ * v.chunkx/v.chunkz set), then every column gets a copy of it with v.originx/v.originz set, and column() and
+ * block() run on that copy (block() with v.originy set as well).
  */
-function compileScript(source) {
-  const build = (body) =>
-    new Function(
+const TERRAIN_STEPS = ["setup", "chunk", "column"];
+const TERRAIN_HELP = "define the terrain with `export const TERRAIN = { setup, column, blocks }`";
+
+/** Builds a factory that runs `body` with v, variable, q, query and math in scope and returns `result` plus bind(). */
+function buildFactory(body, result) {
+  try {
+    return new Function(
       "math",
       "query",
       `
@@ -89,23 +96,60 @@ function compileScript(source) {
       ${body}
 
       return {
-        setup: typeof setup === "function" ? setup : null,
-        chunk: typeof chunk === "function" ? chunk : null,
-        column: typeof column === "function" ? column : null,
-        block: typeof block === "function" ? block : null,
+        ${result},
         bind: (object) => {
           v = variable = object;
         },
       };
     `
     );
-
-  try {
-    const hasFunctions = /\bfunction\s+(setup|chunk|column|block)\s*\(/.test(source);
-    return build(hasFunctions ? source : `function block() {\n${source}\n}`);
   } catch (error) {
     throw new Error(`Script: ${error.message}`);
   }
+}
+
+const asFunction = (step) => (typeof step === "function" ? step : null);
+
+function createScriptFactory(source) {
+  // Only the `export` keyword is removed, so the same text also works as a module in the addon.
+  const evaluate = buildFactory(source.replace(/\bexport\s+(default\s+)?/g, ""), 'terrain: typeof TERRAIN === "undefined" ? undefined : TERRAIN');
+
+  let terrain;
+  try {
+    terrain = evaluate(MATH_LIBRARY, createQueryLibrary(0)).terrain;
+  } catch (error) {
+    throw new Error(`Script: ${error.message}`);
+  }
+  if (!terrain || typeof terrain !== "object") throw new Error(`Script: ${TERRAIN_HELP}`);
+  if (terrain.blocks === undefined) throw new Error("Script: TERRAIN.blocks is missing");
+
+  const steps = [...TERRAIN_STEPS.map((name) => terrain[name]), terrain.blocks].filter((step) => step !== undefined);
+  const functionCount = steps.filter((step) => typeof step === "function").length;
+
+  if (functionCount === 0) {
+    return buildFactory(
+      flattenTerrain(terrain),
+      'setup, chunk: typeof chunk === "function" ? chunk : null, column: typeof column === "function" ? column : null, block'
+    );
+  }
+  if (functionCount < steps.length) throw new Error("Script: setup, chunk, column and blocks must all be functions, or all be Molang text, not a mix");
+
+  return (math, query) => {
+    const { terrain: current, bind } = evaluate(math, query);
+    return { setup: asFunction(current.setup), chunk: asFunction(current.chunk), column: asFunction(current.column), block: current.blocks, bind };
+  };
+}
+
+let compiledSource = null;
+let compiledFactory = null;
+
+/** The script factory for the code, compiled once per distinct source; call it with (math, query) for each chunk. */
+function compileScript(source) {
+  if (source !== compiledSource) {
+    compiledFactory = createScriptFactory(source);
+    compiledSource = source;
+  }
+  return compiledFactory;
 }
 
 const toByte = (channel) => Math.round(Math.max(0, Math.min(1, channel || 0)) * 255);
@@ -187,8 +231,8 @@ function generateBlocks(source, worldSeed, chunkX, chunkZ, yMin, height) {
         script.bind(v);
 
         stage = "Column";
-        // Only an explicit `return false` skips the column; no return value generates it.
-        if (script.column && script.column() === false) continue;
+        // column() must return a value: a falsy one (0, false...) skips the column, like Molang's 0.
+        if (script.column && !script.column()) continue;
         if (!script.block) continue;
 
         stage = "Block";
